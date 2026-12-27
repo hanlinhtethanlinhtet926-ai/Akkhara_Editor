@@ -752,7 +752,7 @@ button {
   text-rendering: optimizeLegibility;
   font-variant-ligatures: normal;
   line-height: 1.8;
-  font-size: 15px;
+  font-size: var(--term-font-size, 15px);
   color: var(--term-fg);
 }
 #term-input-row,
@@ -782,7 +782,7 @@ button {
   color: var(--text);
   caret-color: var(--caret);
   font-family: "Padauk", sans-serif;
-  font-size: 15px;
+  font-size: var(--term-font-size, 15px);
   padding: 2px 0;
   letter-spacing: 0;
 }
@@ -983,7 +983,7 @@ button {
   pointer-events: none;
 }
 .tree-icon-emoji {
-  font-size: 15px;
+  font-size: var(--term-font-size, 15px);
   line-height: 1;
   width: 16px;
   text-align: center;

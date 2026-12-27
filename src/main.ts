@@ -90,6 +90,7 @@ try { appWindow = getCurrentWindow(); } catch {}
 // Apply the saved theme before the first paint
 try { applyTheme(localStorage.getItem('theme') || 'dark'); } catch { applyTheme('dark'); }
 try { const fs = localStorage.getItem('editorFontSize'); if (fs) document.documentElement.style.setProperty('--editor-font-size', fs + 'px'); } catch {}
+try { const ts = localStorage.getItem('termFontSize'); if (ts) document.documentElement.style.setProperty('--term-font-size', ts + 'px'); } catch {}
 
 document.getElementById('btn-min')?.addEventListener('click', () => appWindow?.minimize());
 document.getElementById('btn-max')?.addEventListener('click', () => appWindow?.toggleMaximize());
@@ -1468,6 +1469,37 @@ function renderSettings(c: HTMLElement) {
   });
   fontRow.append(fontInput, fontSave);
   c.appendChild(fontRow);
+
+  const termFontTitle = document.createElement('div');
+  termFontTitle.className = 'settings-section-title';
+  termFontTitle.textContent = 'Terminal Font Size';
+  c.appendChild(termFontTitle);
+  const termFontRow = document.createElement('div');
+  termFontRow.style.display = 'flex';
+  termFontRow.style.gap = '8px';
+  const termFontInput = document.createElement('input');
+  termFontInput.type = 'number';
+  termFontInput.min = '8'; termFontInput.max = '40';
+  const savedTermSize = localStorage.getItem('termFontSize') || '15';
+  termFontInput.value = savedTermSize;
+  termFontInput.style.flex = '1';
+  termFontInput.style.background = 'var(--panel)';
+  termFontInput.style.color = 'var(--text)';
+  termFontInput.style.border = '1px solid var(--border)';
+  termFontInput.style.padding = '4px 6px';
+  const termFontSave = document.createElement('button');
+  termFontSave.textContent = 'Save';
+  termFontSave.className = 'tool-btn';
+  termFontSave.addEventListener('click', () => {
+    const n = parseInt(termFontInput.value, 10);
+    const size = (isNaN(n) || n < 8) ? 15 : Math.min(40, n);
+    try { localStorage.setItem('termFontSize', String(size)); } catch {}
+    document.documentElement.style.setProperty('--term-font-size', size + 'px');
+    termFontSave.textContent = 'Saved';
+    setTimeout(() => termFontSave.textContent = 'Save', 1000);
+  });
+  termFontRow.append(termFontInput, termFontSave);
+  c.appendChild(termFontRow);
 }
 
 

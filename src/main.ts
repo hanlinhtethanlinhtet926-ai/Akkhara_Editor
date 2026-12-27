@@ -707,10 +707,7 @@ document.querySelectorAll('.menu-btn').forEach(b => {
     b.addEventListener('click', (e) => { e.preventDefault(); showHelpMenu(e as MouseEvent); });
   }
   if (b.textContent === 'Terminal') {
-    b.addEventListener('click', async () => {
-      await setTerminalVisible(true);
-      termInput?.focus();
-    });
+    b.addEventListener('click', (e) => { e.preventDefault(); showTerminalMenu(e as MouseEvent); });
   }
 });
 
@@ -1002,6 +999,76 @@ function showHelpMenu(ev: MouseEvent) {
     { label: 'Check for Updates', fn: () => { alert('You are up to date'); } },
     { label: 'Open Log', fn: () => { alert('No log file'); } },
     { label: 'About', fn: () => { alert('Akkhara Editor'); } },
+  ];
+  showMenu(ev, items);
+}
+
+function closeTerminalSession(sess: TermSession) {
+  try { invoke('pty_kill', { id: sess.id }); } catch {}
+  sess.running = false;
+  sess.container.remove();
+  sess.tab.remove();
+  terminals = terminals.filter(t => t !== sess);
+  if (activeTerminal === sess) {
+    if (terminals.length > 0) {
+      switchTerminal(terminals[terminals.length - 1]);
+    } else {
+      activeTerminal = null;
+      termOutput = null; termInput = null;
+      const host = document.getElementById('terminal-host');
+      if (host) host.innerHTML = '';
+    }
+  }
+}
+
+function showTerminalMenu(ev: MouseEvent) {
+  const items: {label:string, fn:()=>void}[] = [
+    { label: 'New Terminal', fn: async () => {
+      const sess = createTerminalSession();
+      if (!sess) return;
+      switchTerminal(sess);
+      await setTerminalVisible(true);
+      await restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined);
+      sess.input.focus();
+    } },
+    { label: 'Split Terminal', fn: async () => {
+      const sess = createTerminalSession();
+      if (!sess) return;
+      switchTerminal(sess);
+      await setTerminalVisible(true);
+      await restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined);
+      sess.input.focus();
+    } },
+    { label: 'Clear Terminal', fn: async () => {
+      if (!activeTerminal) return;
+      activeTerminal.state.lines = [[]];
+      activeTerminal.state.cursor = { row: 0, col: 0 };
+      termState = activeTerminal.state;
+      renderTerminal();
+      if (termOutput) { fitTerminalCanvas(); termOutput.scrollTop = 0; }
+    } },
+    { label: 'Restart Terminal', fn: async () => {
+      if (!activeTerminal) return;
+      await restartTerminalSession(activeTerminal, rootPath || undefined, selectedShell || undefined);
+      activeTerminal.input.focus();
+    } },
+    { label: 'Toggle Terminal', fn: async () => { await setTerminalVisible(!terminalVisible); } },
+    { label: 'Next Terminal', fn: () => {
+      if (terminals.length < 2 || !activeTerminal) return;
+      const i = terminals.indexOf(activeTerminal);
+      const next = terminals[(i + 1) % terminals.length];
+      switchTerminal(next);
+    } },
+    { label: 'Previous Terminal', fn: () => {
+      if (terminals.length < 2 || !activeTerminal) return;
+      const i = terminals.indexOf(activeTerminal);
+      const prev = terminals[(i - 1 + terminals.length) % terminals.length];
+      switchTerminal(prev);
+    } },
+    { label: 'Close Terminal', fn: () => {
+      if (!activeTerminal) return;
+      closeTerminalSession(activeTerminal);
+    } },
   ];
   showMenu(ev, items);
 }

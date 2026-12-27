@@ -154,6 +154,18 @@ function applyTerminalHeight(h: number) {
   const max = Math.max(110, editorColumn.clientHeight - 220);
   bottomRow.style.height = clamp(h, 110, max) + 'px';
 }
+function fitTerminalCanvas() {
+  if (!bottomRow || !termOutput) return;
+  const lineCount = Math.max(1, termState.lines.length);
+  const lineH = 27;
+  const headerH = 34;
+  const tabsH = 30;
+  const inputH = 34;
+  const padding = 16;
+  const desired = headerH + tabsH + inputH + padding + lineCount * lineH;
+  const max = Math.max(110, (editorColumn ? editorColumn.clientHeight : 400) - 220);
+  applyTerminalHeight(clamp(desired, 110, max));
+}
 function applyProblemsWidth(w: number) {
   if (!problemsPanel || !bottomRow) return;
   const max = Math.max(130, bottomRow.clientWidth - 248);
@@ -1568,6 +1580,7 @@ function renderTerminal() {
     if (div.childNodes.length === 0) div.innerHTML = '&nbsp;';
     termOutput.appendChild(div);
   }
+  fitTerminalCanvas();
   termOutput.scrollTop = termOutput.scrollHeight;
 }
 

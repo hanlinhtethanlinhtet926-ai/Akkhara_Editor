@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Akkhara Editor</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="titlebar">
+      <div class="menu-area" data-tauri-drag-region>
+        <nav class="menus">
+          <button class="menu-btn" id="file-menu">File</button>
+          <button class="menu-btn">Edit</button>
+          <button class="menu-btn">Selection</button>
+          <button class="menu-btn">View</button>
+          <button class="menu-btn">Go</button>
+          <button class="menu-btn">Terminal</button>
+          <button class="menu-btn">Help</button>
+        </nav>
+      </div>
+      <div class="window-controls">
+        <button id="btn-min" title="Minimize">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="2" y="17" width="20" height="3" fill="currentColor" /></svg>
+        </button>
+        <button id="btn-max" title="Maximize">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="3" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" /></svg>
+        </button>
+        <button id="btn-close" title="Close">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 4 L20 20 M20 4 L4 20" stroke="currentColor" stroke-width="3" stroke-linecap="round" /></svg>
+        </button>
+      </div>
+    </div>
+    <div id="main">
+      <aside id="activitybar">
+        <div class="act-top">
+          <button class="act-btn active" data-act="explorer" title="Explorer"><img src="/src/assets/file.svg" alt="Explorer" /></button>
+          <button class="act-btn" data-act="search" title="Search"><img src="/src/assets/search.svg" alt="Search" /></button>
+          <button class="act-btn" data-act="git" title="Git"><img src="/src/assets/git.svg" alt="Git" /></button>
+          <button class="act-btn" data-act="debug" title="Debug"><img src="/src/assets/bug.svg" alt="Debug" /></button>
+          <button class="act-btn" data-act="terminal" title="Terminal"><img src="/src/assets/terminal.svg" alt="Terminal" /></button>
+        </div>
+        <div class="act-bottom">
+          <button class="act-btn" data-act="settings" title="Settings">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.3-.61-.22l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.23-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z" /></svg>
+          </button>
+        </div>
+      </aside>
+      <aside id="sidebar">
+        <div class="sidebar-header">
+          <span id="sidebar-title">Explorer</span>
+          <button id="sidebar-menu" title="More"><img src="/src/assets/more_horizon_menu.svg" alt="More" /></button>
+        </div>
+        <div id="sidebar-content"></div>
+      </aside>
+      <div id="resizer-vs"></div>
+      <section id="editor-column">
+        <div id="editor-surface">
+          <div id="editor-tabs"></div>
+          <div id="editor-host"></div>
+          <div id="status-bar">Ln 1, Col 1</div>
+        </div>
+        <div id="resizer-h"></div>
+        <div id="bottom-row">
+          <div id="bottom-panel">
+            <div class="panel-header">
+              <span>Terminal</span>
+              <select id="term-shell" title="Shell">
+                <option value="">Default</option>
+                <option value="pwsh">pwsh</option>
+                <option value="powershell">powershell</option>
+                <option value="cmd">cmd</option>
+                <option value="bash">bash</option>
+                <option value="zsh">zsh</option>
+                <option value="fish">fish</option>
+                <option value="sh">sh</option>
+                <option value="custom">Custom...</option>
+              </select>
+              <button id="term-toggle" class="tool-btn">hide</button>
+            </div>
+            <div id="term-tabs" style="display:flex;gap:4px;padding:4px 6px;align-items:center;"></div>
+            <div id="terminal-host"></div>
+          </div>
+          <div id="resizer-hp"></div>
+          <div id="problems-panel">
+            <div class="panel-header"><span>Problems</span></div>
+            <div id="problems-list"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

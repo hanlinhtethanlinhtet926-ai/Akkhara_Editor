@@ -1,0 +1,27 @@
+// Color themes for Akkhara Editor. Each theme sets CSS variables on <html data-theme="...">.
+// `preview` is used for the swatch in the Settings panel.
+
+export interface ThemeInfo {
+  id: string;
+  label: string;
+  preview: { bg: string; panel: string; accent: string; text: string };
+}
+
+export const THEMES: ThemeInfo[] = [
+  { id: 'dark', label: 'Dark', preview: { bg: '#000000', panel: '#282828', accent: '#666666', text: '#ffffff' } },
+  { id: 'light', label: 'Light', preview: { bg: '#f3f3f3', panel: '#e4e4e4', accent: '#9a9a9a', text: '#1a1a1a' } },
+  { id: 'neon', label: 'Neon', preview: { bg: '#0a0014', panel: '#26003f', accent: '#ff2bd6', text: '#f2e9ff' } },
+  { id: 'matrix', label: 'Matrix', preview: { bg: '#000000', panel: '#00260c', accent: '#00ff41', text: '#a8ffbe' } },
+  { id: 'fire', label: 'Fire', preview: { bg: '#120600', panel: '#3a1000', accent: '#ff6a00', text: '#ffe6cc' } },
+  { id: 'ice', label: 'Ice', preview: { bg: '#061a2b', panel: '#0f3350', accent: '#7fd3ff', text: '#e6f7ff' } },
+];
+
+export function isThemeId(id: string): boolean {
+  return THEMES.some(t => t.id === id);
+}
+
+export function applyTheme(id: string) {
+  const theme = isThemeId(id) ? id : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  try { localStorage.setItem('theme', theme); } catch {}
+}

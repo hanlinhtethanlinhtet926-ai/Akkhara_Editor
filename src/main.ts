@@ -1405,6 +1405,7 @@ let termState: TermState = { lines: [[]], cursor: { row: 0, col: 0 }, style: { f
 let termOutput: HTMLElement | null = null;
 let termInput: HTMLInputElement | null = null;
 let termHistory: string[] = [];
+let clearSuppressUntil = 0;
 interface Problem { code: string; line: number; text: string; file?: string; }
 const problems: Problem[] = [];
 let problemBuffer = '';
@@ -1715,6 +1716,10 @@ async function initTerminal() {
     const sess = terminals.find(t => t.id === e.payload?.id && t.generation === e.payload?.generation);
     if (!sess || !e.payload) return;
     const prevActive = activeTerminal;
+    if (Date.now() < clearSuppressUntil) {
+      // Ignore clear/cls output so the terminal stays tiny and at the top.
+      return;
+    }
     try {
       activeTerminal = sess;
       termState = sess.state; termOutput = sess.output; termInput = sess.input; termGeneration = sess.generation; terminalRunning = sess.running; termHistory.length = 0; termHistory.push(...sess.history); histIdx = sess.histIdx; oldTermFg = sess.oldFg;
@@ -1756,6 +1761,7 @@ async function initTerminal() {
         setTimeout(() => setTerminalVisible(false), 300);
       }
       if (cmd === 'clear' || cmd === 'cls') {
+        clearSuppressUntil = Date.now() + 500;
         const sess = activeTerminal;
         if (sess) {
           sess.state.lines = [[]];
@@ -1763,7 +1769,7 @@ async function initTerminal() {
           if (activeTerminal === sess) {
             termState = sess.state;
             renderTerminal();
-            if (termOutput) termOutput.scrollTop = 0;
+            if (termOutput) { fitTerminalCanvas(); termOutput.scrollTop = 0; }
           }
         }
       }

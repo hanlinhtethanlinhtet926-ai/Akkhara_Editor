@@ -832,6 +832,13 @@ button {
 .cm-editor.cm-focused {
   outline: none;
 }
+.cm-editor.no-cursor-blink .cm-cursor,
+.cm-editor.no-cursor-blink .cm-dropCursor {
+  animation: none !important;
+}
+.cm-editor.smooth-scroll .cm-scroller {
+  scroll-behavior: smooth;
+}
 .cm-scroller {
   font-family: "Padauk", "Noto Sans Myanmar", sans-serif;
   font-size: var(--editor-font-size, 14px);

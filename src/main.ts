@@ -4,7 +4,7 @@ import { readTextFile, writeTextFile, readDir, mkdir, remove, rename, watch } fr
 import { open as openPath } from '@tauri-apps/plugin-shell';
 import { Command } from '@tauri-apps/plugin-shell';
 import { EditorView } from 'codemirror';
-import { highlightActiveLine, lineNumbers, keymap, ViewPlugin, Decoration } from '@codemirror/view';
+import { highlightActiveLine, lineNumbers, keymap, ViewPlugin, Decoration, highlightWhitespace } from '@codemirror/view';
 import { EditorState, EditorSelection, RangeSetBuilder } from '@codemirror/state';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -482,7 +482,12 @@ async function closeFile(path: string) {
 async function saveFile(p: string) {
   const f = openFiles.get(p);
   if (!f) return;
-  const content = (p === activePath && editorView) ? editorView.state.doc.toString() : f.content;
+  let content = (p === activePath && editorView) ? editorView.state.doc.toString() : f.content;
+  const original = content;
+  content = formatContent(content);
+  if (p === activePath && editorView && content !== original) {
+    editorView.dispatch({ changes: { from: 0, to: editorView.state.doc.length, insert: content } });
+  }
   try { await writeTextFile(p, content); f.content = content; f.dirty = false; renderTabs(); } catch (e) { alert('Save failed: ' + e); }
 }
 
@@ -576,6 +581,10 @@ async function renderEditor() {
   const state = view.state;
   const sel = state.selection.main;
   if (!sel.empty) return insertNewlineAndIndent(view);
+  if (!editorSettings.autoIndent) {
+    view.dispatch(state.update({ changes: { from: sel.head, insert: '\n' }, selection: { anchor: sel.head + 1 } }));
+    return true;
+  }
   const pos = sel.head;
   const prev = state.doc.sliceString(pos - 1, pos);
   const next = state.doc.sliceString(pos, pos + 1);
@@ -658,11 +667,14 @@ const bracketColorPlugin = ViewPlugin.fromClass(class {
    if (editorSettings.bracketColorization) exts.push(bracketColorPlugin);
    if (editorSettings.lineNumbers) exts.push(lineNumbers());
    if (editorSettings.highlightActiveLine) exts.push(highlightActiveLine());
+   if (editorSettings.showWhitespace) exts.push(highlightWhitespace());
    if (editorSettings.wordWrap) exts.push(EditorView.lineWrapping);
    exts.push(EditorState.tabSize.of(editorSettings.tabSize));
    exts.push(indentUnit.of(' '.repeat(Math.max(1, editorSettings.tabSize))));
    const state = EditorState.create({ doc: f.content, extensions: exts });
   editorView = new EditorView({ state, parent: host });
+  editorView.dom.classList.toggle('no-cursor-blink', !editorSettings.cursorBlink);
+  editorView.dom.classList.toggle('smooth-scroll', editorSettings.smoothScroll);
   editorView.dom.addEventListener('input', () => {
     if (!activePath) return;
     const cur = editorView!.state.doc.toString();
@@ -682,10 +694,18 @@ function updateStatusBar() {
   el.textContent = `Ln ${line.number}, Col ${col}`;
 }
 
+function formatContent(text: string): string {
+  if (!editorSettings.formatOnSave) return text;
+  return text.split('\n').map(l => l.replace(/[ \t]+$/, '')).join('\n');
+}
 async function saveActive() {
   if (!activePath) return;
   const f = openFiles.get(activePath)!;
-  const content = editorView ? editorView.state.doc.toString() : f.content;
+  const original = editorView ? editorView.state.doc.toString() : f.content;
+  let content = formatContent(original);
+  if (editorView && content !== original) {
+    editorView.dispatch({ changes: { from: 0, to: editorView.state.doc.length, insert: content } });
+  }
   try {
     await writeTextFile(activePath, content);
     f.content = content;

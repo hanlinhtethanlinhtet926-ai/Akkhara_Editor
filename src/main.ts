@@ -89,6 +89,7 @@ try { appWindow = getCurrentWindow(); } catch {}
 
 // Apply the saved theme before the first paint
 try { applyTheme(localStorage.getItem('theme') || 'dark'); } catch { applyTheme('dark'); }
+try { const fs = localStorage.getItem('editorFontSize'); if (fs) document.documentElement.style.setProperty('--editor-font-size', fs + 'px'); } catch {}
 
 document.getElementById('btn-min')?.addEventListener('click', () => appWindow?.minimize());
 document.getElementById('btn-max')?.addEventListener('click', () => appWindow?.toggleMaximize());
@@ -1436,6 +1437,37 @@ function renderSettings(c: HTMLElement) {
   });
   akkRow.append(akkInput, akkSave);
   c.appendChild(akkRow);
+
+  const fontTitle = document.createElement('div');
+  fontTitle.className = 'settings-section-title';
+  fontTitle.textContent = 'Editor Font Size';
+  c.appendChild(fontTitle);
+  const fontRow = document.createElement('div');
+  fontRow.style.display = 'flex';
+  fontRow.style.gap = '8px';
+  const fontInput = document.createElement('input');
+  fontInput.type = 'number';
+  fontInput.min = '8'; fontInput.max = '40';
+  const savedSize = localStorage.getItem('editorFontSize') || '14';
+  fontInput.value = savedSize;
+  fontInput.style.flex = '1';
+  fontInput.style.background = 'var(--panel)';
+  fontInput.style.color = 'var(--text)';
+  fontInput.style.border = '1px solid var(--border)';
+  fontInput.style.padding = '4px 6px';
+  const fontSave = document.createElement('button');
+  fontSave.textContent = 'Save';
+  fontSave.className = 'tool-btn';
+  fontSave.addEventListener('click', () => {
+    const n = parseInt(fontInput.value, 10);
+    const size = (isNaN(n) || n < 8) ? 14 : Math.min(40, n);
+    try { localStorage.setItem('editorFontSize', String(size)); } catch {}
+    document.documentElement.style.setProperty('--editor-font-size', size + 'px');
+    fontSave.textContent = 'Saved';
+    setTimeout(() => fontSave.textContent = 'Save', 1000);
+  });
+  fontRow.append(fontInput, fontSave);
+  c.appendChild(fontRow);
 }
 
 

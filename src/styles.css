@@ -834,7 +834,7 @@ button {
 }
 .cm-scroller {
   font-family: "Padauk", "Noto Sans Myanmar", sans-serif;
-  font-size: 14px;
+  font-size: var(--editor-font-size, 14px);
   line-height: 1.7;
   color: var(--text);
 }

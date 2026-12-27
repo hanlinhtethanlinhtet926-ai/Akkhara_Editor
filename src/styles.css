@@ -751,8 +751,9 @@ button {
   word-spacing: 0;
   text-rendering: optimizeLegibility;
   font-variant-ligatures: normal;
-  line-height: 1.8;
+  line-height: var(--term-line-height, 1.8);
   font-size: var(--term-font-size, 15px);
+  font-family: var(--term-font-family, "Padauk", "Noto Sans Myanmar", sans-serif);
   color: var(--term-fg);
 }
 #term-input-row,
@@ -781,7 +782,7 @@ button {
   outline: none;
   color: var(--text);
   caret-color: var(--caret);
-  font-family: "Padauk", sans-serif;
+  font-family: var(--term-font-family, "Padauk", "Noto Sans Myanmar", sans-serif);
   font-size: var(--term-font-size, 15px);
   padding: 2px 0;
   letter-spacing: 0;

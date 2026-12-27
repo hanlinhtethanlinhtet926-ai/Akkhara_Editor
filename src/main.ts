@@ -92,6 +92,7 @@ try { appWindow = getCurrentWindow(); } catch {}
 try { applyTheme(localStorage.getItem('theme') || 'dark'); } catch { applyTheme('dark'); }
 try { const fs = localStorage.getItem('editorFontSize'); if (fs) document.documentElement.style.setProperty('--editor-font-size', fs + 'px'); } catch {}
 try { const ts = localStorage.getItem('termFontSize'); if (ts) document.documentElement.style.setProperty('--term-font-size', ts + 'px'); } catch {}
+try { applyTermSettings(); } catch {}
 
 document.getElementById('btn-min')?.addEventListener('click', () => appWindow?.minimize());
 document.getElementById('btn-max')?.addEventListener('click', () => appWindow?.toggleMaximize());
@@ -1605,6 +1606,108 @@ function renderSettings(c: HTMLElement) {
   makeCheckbox('Show whitespace', 'showWhitespace');
   makeCheckbox('Auto indent', 'autoIndent');
   makeCheckbox('Format on save', 'formatOnSave');
+
+  const termSettingsTitle = document.createElement('div');
+  termSettingsTitle.className = 'settings-section-title';
+  termSettingsTitle.textContent = 'Terminal Settings';
+  c.appendChild(termSettingsTitle);
+
+  const makeTermCheckbox = (label: string, key: keyof TermSettings) => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!termSettings[key];
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    lbl.style.color = 'var(--text)';
+    cb.addEventListener('change', () => {
+      (termSettings as any)[key] = cb.checked;
+      saveTermSettings();
+      applyTermSettings();
+    });
+    row.append(cb, lbl);
+    c.appendChild(row);
+  };
+
+  const makeTermNumber = (label: string, key: keyof TermSettings, min: number, max: number, step = 1) => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = String(min); inp.max = String(max); inp.step = String(step);
+    inp.value = String(termSettings[key]);
+    inp.style.width = '80px';
+    inp.style.background = 'var(--panel)';
+    inp.style.color = 'var(--text)';
+    inp.style.border = '1px solid var(--border)';
+    inp.style.padding = '2px 4px';
+    const save = document.createElement('button');
+    save.textContent = 'Save';
+    save.className = 'tool-btn';
+    save.addEventListener('click', () => {
+      const n = parseFloat(inp.value);
+      const v = isNaN(n) ? (termSettings as any)[key] : Math.max(min, Math.min(max, n));
+      (termSettings as any)[key] = v;
+      inp.value = String(v);
+      saveTermSettings();
+      applyTermSettings();
+      save.textContent = 'Saved';
+      setTimeout(() => save.textContent = 'Save', 800);
+    });
+    row.append(lbl, inp, save);
+    c.appendChild(row);
+  };
+
+  const makeTermText = (label: string, key: keyof TermSettings) => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.value = String(termSettings[key] ?? '');
+    inp.style.flex = '1';
+    inp.style.background = 'var(--panel)';
+    inp.style.color = 'var(--text)';
+    inp.style.border = '1px solid var(--border)';
+    inp.style.padding = '4px 6px';
+    const save = document.createElement('button');
+    save.textContent = 'Save';
+    save.className = 'tool-btn';
+    save.addEventListener('click', () => {
+      (termSettings as any)[key] = inp.value;
+      saveTermSettings();
+      applyTermSettings();
+      save.textContent = 'Saved';
+      setTimeout(() => save.textContent = 'Save', 800);
+    });
+    row.append(lbl, inp, save);
+    c.appendChild(row);
+  };
+
+  makeTermCheckbox('Cursor blink', 'cursorBlink');
+  makeTermCheckbox('Bell', 'bell');
+  makeTermNumber('Line height', 'lineHeight', 1, 3, 0.1);
+  makeTermNumber('Scrollback (lines)', 'scrollback', 100, 10000, 100);
+  makeTermText('Font family', 'fontFamily');
+  makeTermCheckbox('Copy on select', 'copyOnSelect');
+  makeTermCheckbox('Right-click paste', 'rightClickPaste');
+  makeTermText('Default shell', 'shellDefault');
 }
 
 
@@ -1675,6 +1778,39 @@ function loadEditorSettings(): EditorSettings {
 let editorSettings: EditorSettings = loadEditorSettings();
 function saveEditorSettings() {
   try { localStorage.setItem('editorSettings', JSON.stringify(editorSettings)); } catch {}
+}
+interface TermSettings {
+  cursorBlink: boolean;
+  bell: boolean;
+  lineHeight: number;
+  scrollback: number;
+  fontFamily: string;
+  copyOnSelect: boolean;
+  rightClickPaste: boolean;
+  shellDefault: string;
+}
+const defaultTermSettings: TermSettings = {
+  cursorBlink: true, bell: true, lineHeight: 1.8, scrollback: 1000,
+  fontFamily: 'Padauk, "Noto Sans Myanmar", sans-serif', copyOnSelect: false,
+  rightClickPaste: true, shellDefault: '',
+};
+function loadTermSettings(): TermSettings {
+  try {
+    const raw = localStorage.getItem('termSettings');
+    if (raw) return { ...defaultTermSettings, ...JSON.parse(raw) };
+  } catch {}
+  return { ...defaultTermSettings };
+}
+let termSettings: TermSettings = loadTermSettings();
+function saveTermSettings() {
+  try { localStorage.setItem('termSettings', JSON.stringify(termSettings)); } catch {}
+}
+function applyTermSettings() {
+  try {
+    document.documentElement.style.setProperty('--term-line-height', String(termSettings.lineHeight));
+    document.documentElement.style.setProperty('--term-font-family', termSettings.fontFamily);
+  } catch {}
+  if (termSettings.shellDefault) selectedShell = termSettings.shellDefault;
 }
 let histIdx = -1;
 
@@ -1800,7 +1936,19 @@ function processOutput(data: string) {
       i++;
       continue;
     }
-    if (ch === '\u0007') { i++; continue; }
+    if (ch === '\u0007') {
+      if (termSettings.bell) {
+        try {
+          const ctx = new (window as any).AudioContext();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.connect(gain); gain.connect(ctx.destination);
+          osc.frequency.value = 880; gain.gain.value = 0.05;
+          osc.start(); osc.stop(ctx.currentTime + 0.08);
+        } catch {}
+      }
+      i++; continue;
+    }
     // printable
     ensureRow(termState.cursor.row);
     ensureCol(termState.cursor.row, termState.cursor.col);
@@ -1808,6 +1956,11 @@ function processOutput(data: string) {
     line[termState.cursor.col] = { ch, fg: termState.style.fg, bg: termState.style.bg, bold: termState.style.bold };
     termState.cursor.col++;
     i++;
+  }
+  if (termSettings.scrollback > 0 && termState.lines.length > termSettings.scrollback) {
+    const excess = termState.lines.length - termSettings.scrollback;
+    termState.lines.splice(0, excess);
+    termState.cursor.row = Math.max(0, termState.cursor.row - excess);
   }
   renderTerminal();
 }
@@ -1892,6 +2045,14 @@ function createTerminalSession() {
     if (e.target !== input) { e.preventDefault(); input.focus(); }
   });
   host.appendChild(container);
+  container.addEventListener('contextmenu', async (e) => {
+    if (!termSettings.rightClickPaste) return;
+    e.preventDefault();
+    try {
+      const text = await navigator.clipboard.readText();
+      await invoke('pty_write', { id: sess?.id || 'main', data: text });
+    } catch {}
+  });
   const sess: TermSession = {
     id: 'Terminal ' + (terminals.length + 1),
     state: { lines: [[]], cursor: { row: 0, col: 0 }, style: { fg: termDefaultFg(), bg: '', bold: false } },

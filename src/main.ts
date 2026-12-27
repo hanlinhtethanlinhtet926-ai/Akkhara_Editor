@@ -37,6 +37,7 @@ import { perlLanguage, perlHighlighting } from './perl-lang';
 import { ocamlLanguage, ocamlHighlighting } from './ocaml-lang';
 import { THEMES, applyTheme } from './themes';
 import { indentWithTab, insertNewlineAndIndent, undo, redo, selectAll, addCursorAbove, addCursorBelow, selectLine, selectParentSyntax, selectMatchingBracket, cursorDocStart, cursorDocEnd, cursorMatchingBracket } from '@codemirror/commands';
+import { indentUnit } from '@codemirror/language';
 import { openSearchPanel, selectNextOccurrence, selectSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import fileIconUrl from './assets/file.svg';
 
@@ -652,7 +653,15 @@ const bracketColorPlugin = ViewPlugin.fromClass(class {
    const isOcaml = /\.mli?$/i.test(f.name || activePath || '');
    const langExt = isHtml ? htmlLanguage : isPy ? pyLanguage : (isJs || isTs) ? jsLanguage : isCss ? cssLanguage : isRs ? rsLanguage : isJar ? javaLanguage : isPhp ? phpLanguage : (isCpp || isC) ? cppLanguage : isCs ? csharpLanguage : isSh ? shLanguage : isPs1 ? ps1Language : isBat ? batLanguage : isDart ? dartLanguage : isFs ? fsharpLanguage : isGo ? goLanguage : isGit ? gitLanguage : isFortran ? fortranLanguage : isKotlin ? kotlinLanguage : isJule ? juleLanguage : isNim ? nimLanguage : isLua ? luaLanguage : isLuau ? luauLanguage : isJson ? jsonLanguage : isJulia ? juliaLanguage : isPerl ? perlLanguage : isOcaml ? ocamlLanguage : akkharaLanguage;
    const hlExt = isHtml ? htmlHighlighting : isPy ? pyHighlighting : (isJs || isTs) ? jsHighlighting : isCss ? cssHighlighting : isRs ? rsHighlighting : isJar ? javaHighlighting : isPhp ? phpHighlighting : (isCpp || isC) ? cppHighlighting : isCs ? csharpHighlighting : isSh ? shHighlighting : isPs1 ? ps1Highlighting : isBat ? batHighlighting : isDart ? dartHighlighting : isFs ? fsharpHighlighting : isGo ? goHighlighting : isGit ? gitHighlighting : isFortran ? fortranHighlighting : isKotlin ? kotlinHighlighting : isJule ? juleHighlighting : isNim ? nimHighlighting : isLua ? luaHighlighting : isLuau ? luauHighlighting : isJson ? jsonHighlighting : isJulia ? juliaHighlighting : isPerl ? perlHighlighting : isOcaml ? ocamlHighlighting : akkharaHighlighting;
-   const state = EditorState.create({ doc: f.content, extensions: [editorTheme, langExt, hlExt, closeBrackets(), bracketColorPlugin, autocompletion({ override: [akkharaCompletion] }), search(), keymap.of([...completionKeymap, ...closeBracketsKeymap, ...searchKeymap, { key: 'Tab', run: acceptCompletion }, { key: 'Enter', run: smartEnter }, indentWithTab]), lineNumbers(), highlightActiveLine(), EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) updateStatusBar(); })] });
+   const exts: any[] = [editorTheme, langExt, hlExt, autocompletion({ override: [akkharaCompletion] }), search(), keymap.of([...completionKeymap, ...closeBracketsKeymap, ...searchKeymap, { key: 'Tab', run: acceptCompletion }, { key: 'Enter', run: smartEnter }, indentWithTab]), EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) updateStatusBar(); })];
+   if (editorSettings.autoCloseBrackets) exts.push(closeBrackets());
+   if (editorSettings.bracketColorization) exts.push(bracketColorPlugin);
+   if (editorSettings.lineNumbers) exts.push(lineNumbers());
+   if (editorSettings.highlightActiveLine) exts.push(highlightActiveLine());
+   if (editorSettings.wordWrap) exts.push(EditorView.lineWrapping);
+   exts.push(EditorState.tabSize.of(editorSettings.tabSize));
+   exts.push(indentUnit.of(' '.repeat(Math.max(1, editorSettings.tabSize))));
+   const state = EditorState.create({ doc: f.content, extensions: exts });
   editorView = new EditorView({ state, parent: host });
   editorView.dom.addEventListener('input', () => {
     if (!activePath) return;
@@ -1500,6 +1509,82 @@ function renderSettings(c: HTMLElement) {
   });
   termFontRow.append(termFontInput, termFontSave);
   c.appendChild(termFontRow);
+
+  const edTitle = document.createElement('div');
+  edTitle.className = 'settings-section-title';
+  edTitle.textContent = 'Editor Settings';
+  c.appendChild(edTitle);
+
+  const makeCheckbox = (label: string, key: keyof EditorSettings, onChange?: () => void) => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!editorSettings[key];
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    lbl.style.color = 'var(--text)';
+    cb.addEventListener('change', () => {
+      (editorSettings as any)[key] = cb.checked;
+      saveEditorSettings();
+      if (onChange) onChange();
+      if (activePath) renderEditor();
+    });
+    row.append(cb, lbl);
+    c.appendChild(row);
+  };
+
+  const makeNumber = (label: string, key: keyof EditorSettings, min: number, max: number) => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.min = String(min); inp.max = String(max);
+    inp.value = String(editorSettings[key]);
+    inp.style.width = '60px';
+    inp.style.background = 'var(--panel)';
+    inp.style.color = 'var(--text)';
+    inp.style.border = '1px solid var(--border)';
+    inp.style.padding = '2px 4px';
+    const save = document.createElement('button');
+    save.textContent = 'Save';
+    save.className = 'tool-btn';
+    save.addEventListener('click', () => {
+      const n = parseInt(inp.value, 10);
+      const v = isNaN(n) ? (editorSettings as any)[key] : Math.max(min, Math.min(max, n));
+      (editorSettings as any)[key] = v;
+      inp.value = String(v);
+      saveEditorSettings();
+      save.textContent = 'Saved';
+      setTimeout(() => save.textContent = 'Save', 800);
+      if (activePath) renderEditor();
+    });
+    row.append(lbl, inp, save);
+    c.appendChild(row);
+  };
+
+  makeNumber('Tab size', 'tabSize', 1, 8);
+  makeCheckbox('Word wrap', 'wordWrap');
+  makeCheckbox('Line numbers', 'lineNumbers');
+  makeCheckbox('Auto save', 'autoSave');
+  makeCheckbox('Auto close brackets', 'autoCloseBrackets');
+  makeCheckbox('Bracket colorization', 'bracketColorization');
+  makeCheckbox('Highlight active line', 'highlightActiveLine');
+  makeCheckbox('Cursor blink', 'cursorBlink');
+  makeCheckbox('Smooth scroll', 'smoothScroll');
+  makeCheckbox('Show whitespace', 'showWhitespace');
+  makeCheckbox('Auto indent', 'autoIndent');
+  makeCheckbox('Format on save', 'formatOnSave');
 }
 
 
@@ -1541,6 +1626,36 @@ interface Problem { code: string; line: number; text: string; file?: string; }
 const problems: Problem[] = [];
 let problemBuffer = '';
 let akkPath = (typeof localStorage !== 'undefined' && localStorage.getItem('akkPath')) || 'akk';
+interface EditorSettings {
+  tabSize: number;
+  wordWrap: boolean;
+  lineNumbers: boolean;
+  autoSave: boolean;
+  autoCloseBrackets: boolean;
+  bracketColorization: boolean;
+  highlightActiveLine: boolean;
+  cursorBlink: boolean;
+  smoothScroll: boolean;
+  showWhitespace: boolean;
+  autoIndent: boolean;
+  formatOnSave: boolean;
+}
+const defaultEditorSettings: EditorSettings = {
+  tabSize: 2, wordWrap: false, lineNumbers: true, autoSave: false,
+  autoCloseBrackets: true, bracketColorization: true, highlightActiveLine: true,
+  cursorBlink: true, smoothScroll: true, showWhitespace: false, autoIndent: true, formatOnSave: false,
+};
+function loadEditorSettings(): EditorSettings {
+  try {
+    const raw = localStorage.getItem('editorSettings');
+    if (raw) return { ...defaultEditorSettings, ...JSON.parse(raw) };
+  } catch {}
+  return { ...defaultEditorSettings };
+}
+let editorSettings: EditorSettings = loadEditorSettings();
+function saveEditorSettings() {
+  try { localStorage.setItem('editorSettings', JSON.stringify(editorSettings)); } catch {}
+}
 let histIdx = -1;
 
 const ANSI_COLORS: Record<number, string> = {
@@ -1934,4 +2049,9 @@ async function initTerminal() {
   renderSidebar('explorer');
   renderProblemsPanel();
   await initTerminal();
+  setInterval(() => {
+    if (!editorSettings.autoSave || !activePath) return;
+    const f = openFiles.get(activePath);
+    if (f && f.dirty) saveActive();
+  }, 2000);
 })();

@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "default capabilities",
-  "windows": ["main"],
+      "windows": ["*"],
   "permissions": [
     {
       "identifier": "fs:scope",
@@ -16,6 +16,8 @@
     "core:window:allow-unmaximize",
     "core:window:allow-close",
     "core:window:allow-toggle-maximize",
+    "core:webview:default",
+    "core:webview:allow-create-webview-window",
     "dialog:default",
     "fs:default",
     "fs:allow-read-text-file",

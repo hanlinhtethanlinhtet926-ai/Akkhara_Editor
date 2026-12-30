@@ -33,6 +33,12 @@
         </button>
       </div>
     </div>
+    <div id="mobile-toolbar" role="toolbar" aria-label="Mobile toolbar">
+      <button id="mob-files" class="mob-btn" type="button" aria-expanded="false" title="Show explorer" aria-label="Show explorer">Files</button>
+      <button id="mob-open" class="mob-btn" type="button" title="Open folder" aria-label="Open folder">Open</button>
+      <button id="mob-save" class="mob-btn" type="button" title="Save file" aria-label="Save file">Save</button>
+      <button id="mob-split" class="mob-btn" type="button" aria-pressed="false" title="Split editor" aria-label="Split editor">Split</button>
+    </div>
     <div id="main">
       <aside id="activitybar">
         <div class="act-top">
@@ -59,6 +65,7 @@
       <section id="editor-column">
         <div id="editor-surface">
           <div id="editor-tabs"></div>
+          <div id="editor-breadcrumb"><span id="breadcrumb-text"></span><button id="btn-split" class="tool-btn" title="Split editor">Split</button></div>
           <div id="editor-host"></div>
           <div id="status-bar">Ln 1, Col 1</div>
         </div>

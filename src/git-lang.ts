@@ -6,7 +6,7 @@ const parser = {
   startState() { return {}; },
   token(stream: any, _state: any) {
     if (stream.eol()) { stream.next(); return null; }
-    if (/^\\s/.test(stream.peek())) { stream.match(/^\\s+/); return null; }
+    if (/^\s/.test(stream.peek())) { stream.match(/^\s+/); return null; }
     if (stream.peek() === '#') { stream.skipToEnd(); return 'comment'; }
     if (stream.peek() === '!') { stream.next(); return 'keyword'; }
     if (stream.match(/^\\[.+\\]$/)) return 'tagName';

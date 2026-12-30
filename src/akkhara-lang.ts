@@ -4,7 +4,7 @@ import { tags } from '@lezer/highlight';
 const violetWords = new Set(['နည်းပညာများ','မဟုတ်လျှင်','ဖြစ်ရင်','မဖြစ်ရင်','ဖြစ်နေရင်','မဖြစ်နေရင်','if','else']);
 const redWords = new Set(['လုပ်ငန်း','နည်းလမ်း','ပြီး','ကို','တစ်ခုစီ','အလုပ်','ပုံသေ','fn']);
 const orangeWords = new Set(['သည်','အတွက်','သို့','(သို့)','၏','ဖြင့်','ထဲမှ','<Arguments>']);
-const blueWords = new Set(['လုပ်ပါ','လုပ်ရန်','ဖော်ပြပါ','မေးပါ','ပြောင်းပါ','သုံးပါ']);
+const blueWords = new Set(['လုပ်ပါ','လုပ်ရန်','ဖော်ပြပါ','ပြပါ','မေးပါ','ပြောင်းပါ','သုံးပါ']);
 const typeWords = new Set(['float','int','str','bool']);
 
 function isMyanmar(ch: string) {
@@ -77,7 +77,7 @@ const parser = {
       return 'operator';
     }
     // parentheses etc
-    if ('(){}[],;'.includes(ch)) {
+    if ('(){}[],;။'.includes(ch)) {
       stream.next();
       state.expectLib = false; state.expectDef = false; state.expectMember = false;
       return null;
@@ -96,7 +96,7 @@ const parser = {
     }
     // identifiers
     if (isWordChar(ch)) {
-      const m = stream.match(/^[^\s#"'(){}\[\],;.<>=!*+\/:-]+/);
+      const m = stream.match(/^[^\s#"'(){}\[\],;.<>=!*+\/\-။]+/);
       const word = m ? m[0] : stream.next();
       let cls: string | null = null;
       if (state.expectLib) { cls = 'namespace'; state.expectLib = false; }

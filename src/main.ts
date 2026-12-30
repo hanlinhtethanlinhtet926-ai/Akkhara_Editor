@@ -1,5 +1,6 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { open as openDialog, confirm as confirmDialog } from '@tauri-apps/plugin-dialog';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { open as openDialog, save as saveDialog, confirm as confirmDialog } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile, readDir, mkdir, remove, rename, watch } from '@tauri-apps/plugin-fs';
 import { open as openPath } from '@tauri-apps/plugin-shell';
 import { Command } from '@tauri-apps/plugin-shell';
@@ -37,7 +38,9 @@ import { perlLanguage, perlHighlighting } from './perl-lang';
 import { ocamlLanguage, ocamlHighlighting } from './ocaml-lang';
 import { THEMES, applyTheme } from './themes';
 import { indentWithTab, insertNewlineAndIndent, undo, redo, selectAll, addCursorAbove, addCursorBelow, selectLine, selectParentSyntax, selectMatchingBracket, cursorDocStart, cursorDocEnd, cursorMatchingBracket } from '@codemirror/commands';
-import { indentUnit } from '@codemirror/language';
+import { indentUnit, bracketMatching, codeFolding, foldGutter, foldKeymap, syntaxTree } from '@codemirror/language';
+import { highlightTree, tags, type Tag } from '@lezer/highlight';
+import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { openSearchPanel, selectNextOccurrence, selectSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import fileIconUrl from './assets/file.svg';
 
@@ -91,12 +94,38 @@ try { appWindow = getCurrentWindow(); } catch {}
 // Apply the saved theme before the first paint
 try { applyTheme(localStorage.getItem('theme') || 'dark'); } catch { applyTheme('dark'); }
 try { const fs = localStorage.getItem('editorFontSize'); if (fs) document.documentElement.style.setProperty('--editor-font-size', fs + 'px'); } catch {}
+try { const ef = localStorage.getItem('editorFontFamily'); if (ef) document.documentElement.style.setProperty('--editor-font-family', ef); } catch {}
+try { const elh = localStorage.getItem('editorLineHeight'); if (elh) document.documentElement.style.setProperty('--editor-line-height', elh); } catch {}
+try { const els = localStorage.getItem('editorLetterSpacing'); if (els) document.documentElement.style.setProperty('--editor-letter-spacing', els + 'px'); } catch {}
 try { const ts = localStorage.getItem('termFontSize'); if (ts) document.documentElement.style.setProperty('--term-font-size', ts + 'px'); } catch {}
 try { applyTermSettings(); } catch {}
 
 document.getElementById('btn-min')?.addEventListener('click', () => appWindow?.minimize());
 document.getElementById('btn-max')?.addEventListener('click', () => appWindow?.toggleMaximize());
 document.getElementById('btn-close')?.addEventListener('click', () => appWindow?.close());
+document.getElementById('btn-split')?.addEventListener('click', () => toggleSplitEditor());
+
+// Mobile toolbar
+function toggleMobileSidebar(open?: boolean) {
+  const app = document.getElementById('app');
+  if (!app) return;
+  const next = open ?? !app.classList.contains('mobile-sidebar-open');
+  app.classList.toggle('mobile-sidebar-open', next);
+  const filesBtn = document.getElementById('mob-files');
+  filesBtn?.classList.toggle('active', next);
+  filesBtn?.setAttribute('aria-expanded', String(next));
+}
+document.getElementById('mob-files')?.addEventListener('click', () => toggleMobileSidebar());
+document.getElementById('mob-open')?.addEventListener('click', () => {
+  toggleMobileSidebar(false);
+  openFolder();
+});
+document.getElementById('mob-save')?.addEventListener('click', () => { saveActive(); });
+document.getElementById('mob-split')?.addEventListener('click', () => { toggleSplitEditor(); });
+document.getElementById('sidebar-content')?.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t && t.closest('.tree-item') && !t.closest('.tree-folder')) toggleMobileSidebar(false);
+});
 
 // Activity bar switching
 const activityTitles: Record<string,string> = {
@@ -111,6 +140,7 @@ document.querySelectorAll('.act-btn').forEach(btn => {
     const title = document.getElementById('sidebar-title');
     if (title) title.textContent = activityTitles[act] || act;
     renderSidebar(act);
+    if (window.matchMedia('(max-width: 820px)').matches) toggleMobileSidebar(true);
   });
 });
 
@@ -185,6 +215,7 @@ function startDrag(kind: DragKind, e: MouseEvent) {
   if (kind === 'problems' && problemsPanel) dragStartSize = problemsPanel.getBoundingClientRect().width;
   document.body.style.cursor = kind === 'terminal' ? 'row-resize' : 'col-resize';
   document.body.style.userSelect = 'none';
+  document.body.classList.add('resizing');
   e.preventDefault();
 }
 
@@ -202,6 +233,7 @@ window.addEventListener('mouseup', () => {
   dragKind = null;
   document.body.style.cursor = '';
   document.body.style.userSelect = '';
+  document.body.classList.remove('resizing');
 });
 
 // Keep manually resized panels inside the window when the window is resized
@@ -246,6 +278,14 @@ const selectedPaths = new Set<string>();
 let selectionAnchorPath: string | null = null;
 let draggedPaths: string[] = [];
 let editorView: EditorView | null = null;
+let minimapCanvas: HTMLCanvasElement | null = null;
+let minimapObserver: ResizeObserver | null = null;
+let minimapRaf = 0;
+let splitView: EditorView | null = null;
+let splitEnabled = false;
+let splitPath: string | null = null;
+let focusedPane: 'main' | 'split' = 'main';
+updateSplitButton();
 
 // ---- Explorer ----
 async function renderExplorer(c: HTMLElement) {
@@ -322,6 +362,7 @@ async function openFolder() {
   }
   if (pathEl) pathEl.textContent = rootPath || '';
   await startWatchingFolder(newPath);
+  void refreshStatusBarBranch();
   if (oldPath !== newPath) {
     if (activeTerminal) await restartTerminalSession(activeTerminal, newPath);
   }
@@ -481,6 +522,7 @@ async function closeFile(path: string) {
 }
 
 async function saveFile(p: string) {
+  if (p.startsWith('untitled:')) { await saveUntitledFile(p); return; }
   const f = openFiles.get(p);
   if (!f) return;
   let content = (p === activePath && editorView) ? editorView.state.doc.toString() : f.content;
@@ -513,7 +555,7 @@ async function closeAllFiles() {
   renderTabs(); renderEditor();
 }
 
-const keywordList = ['ကို','က','လုပ်ငန်း','နည်းလမ်း','ပြီး','တစ်ခုစီ','အလုပ်','ပုံသေ','နည်းပညာများ','မဟုတ်လျှင်','ဖြစ်ရင်','မဖြစ်ရင်','ဖြစ်နေရင်','မဖြစ်နေရင်','သည်','(သို့)','သို့','၏','ဖြင့်','အတွက်','ထဲမှ','လုပ်ပါ','လုပ်ရန်','ဖော်ပြပါ','မေးပါ','ပြောင်းပါ','သုံးပါ','fn','if','else'];
+const keywordList = ['ကို','က','လုပ်ငန်း','နည်းလမ်း','ပြီး','တစ်ခုစီ','အလုပ်','ပုံသေ','နည်းပညာများ','မဟုတ်လျှင်','ဖြစ်ရင်','မဖြစ်ရင်','ဖြစ်နေရင်','မဖြစ်နေရင်','သည်','(သို့)','သို့','၏','ဖြင့်','အတွက်','ထဲမှ','လုပ်ပါ','လုပ်ရန်','ဖော်ပြပါ','ပြပါ','မေးပါ','ပြောင်းပါ','သုံးပါ','fn','if','else'];
 
 function collectNames(doc: string) {
   const vars: string[] = [], fns: string[] = [], cls: string[] = [];
@@ -560,6 +602,366 @@ function akkharaCompletion(context: any) {
   return { from: word.from, options: opts };
 }
 
+interface MiniPalette { comment: string; string: string; number: string; keyword: string; operator: string; name: string; type: string; property: string; }
+type MiniSpan = [number, number, string];
+let miniCacheDoc: unknown = null;
+let miniCacheKey = '';
+let miniCacheLines: MiniSpan[][] = [];
+
+function minimapPalette(root: CSSStyleDeclaration, path: string | null): MiniPalette {
+  if (/\.akk$/i.test(path || '')) {
+    const v = (name: string, fb: string) => root.getPropertyValue(name).trim() || fb;
+    return {
+      comment: v('--tok-comment', '#808080'),
+      string: v('--tok-string', '#00E5FF'),
+      number: v('--tok-number', '#5CE65C'),
+      keyword: v('--tok-keyword', '#FF5555'),
+      operator: v('--tok-operator', '#FF9E3D'),
+      name: v('--tok-label', '#4FA3FF'),
+      type: v('--tok-type', '#FF9E3D'),
+      property: v('--tok-property', '#AEEA00'),
+    };
+  }
+  return { comment: '#6A9955', string: '#CE9178', number: '#B5CEA8', keyword: '#569CD6', operator: '#D4D4D4', name: '#DCDCAA', type: '#4EC9B0', property: '#9CDCFE' };
+}
+
+function minimapTagColor(ts: readonly Tag[], p: MiniPalette): string | null {
+  const has = (t: Tag) => ts.includes(t);
+  if (has(tags.comment) || has(tags.lineComment) || has(tags.blockComment) || has(tags.docComment)) return p.comment;
+  if (has(tags.string) || has(tags.special(tags.string)) || has(tags.regexp) || has(tags.character)) return p.string;
+  if (has(tags.number) || has(tags.integer) || has(tags.float) || has(tags.bool) || has(tags.null)) return p.number;
+  if (has(tags.keyword) || has(tags.controlKeyword) || has(tags.definitionKeyword) || has(tags.moduleKeyword) || has(tags.operatorKeyword) || has(tags.self) || has(tags.atom)) return p.keyword;
+  if (has(tags.operator) || has(tags.punctuation) || has(tags.bracket)) return p.operator;
+  if (has(tags.typeName) || has(tags.className) || has(tags.namespace)) return p.type;
+  if (has(tags.propertyName) || has(tags.attributeName)) return p.property;
+  if (has(tags.variableName) || has(tags.labelName) || has(tags.function(tags.variableName)) || has(tags.definition(tags.variableName))) return p.name;
+  return null;
+}
+
+function buildMinimapTokens(view: EditorView, palette: MiniPalette): MiniSpan[][] {
+  const doc = view.state.doc;
+  const total = Math.min(doc.lines, 20000);
+  const lines: MiniSpan[][] = new Array(total);
+  const highlighter = { style: (ts: readonly Tag[]) => minimapTagColor(ts, palette) };
+  const add = (pos: number, len: number, color: string) => {
+    if (pos < 0 || pos >= doc.length + 1) return;
+    const line = doc.lineAt(Math.min(pos, doc.length));
+    if (line.number > total) return;
+    const from = pos - line.from;
+    const to = Math.min(line.length, from + len);
+    if (to <= from) return;
+    (lines[line.number - 1] ||= []).push([from, to, color]);
+  };
+  try {
+    const tree = syntaxTree(view.state);
+    highlightTree(tree, highlighter as any, (from, to, color) => { if (color) add(from, to - from, color); });
+  } catch {}
+  return lines;
+}
+
+function attachMinimap(wrapper: HTMLElement) {
+  const view = editorView;
+  if (!view) return;
+  wrapper.classList.toggle('minimap-left', editorSettings.minimapSide === 'left');
+  const wrap = document.createElement('div');
+  wrap.className = 'minimap';
+  wrap.title = 'Minimap: drag the view box or click to scroll';
+  wrap.style.width = Math.max(40, Math.min(200, editorSettings.minimapWidth || 74)) + 'px';
+  const canvas = document.createElement('canvas');
+  wrap.appendChild(canvas);
+  const tip = document.createElement('div');
+  tip.className = 'minimap-tip';
+  wrap.appendChild(tip);
+  wrapper.appendChild(wrap);
+  minimapCanvas = canvas;
+  const scroller = view.scrollDOM;
+  const geometry = () => {
+    const doc = view.state.doc;
+    const total = Math.max(1, doc.lines);
+    const cssH = canvas.clientHeight || 200;
+    const lineH = Math.max(1, Math.min(3, cssH / total));
+    const contentH = Math.min(cssH, total * lineH);
+    const sh = Math.max(1, scroller.scrollHeight);
+    const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+    const h = Math.max(6, Math.min(contentH, (scroller.clientHeight / sh) * contentH));
+    const ratio = scroller.scrollHeight <= scroller.clientHeight ? 0 : Math.max(0, Math.min(1, scroller.scrollTop / maxScroll));
+    const top = ratio * Math.max(0, contentH - h);
+    return { total, lineH, contentH, top, h };
+  };
+  const scrollToRatio = (ratio: number) => {
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    scroller.scrollTop = Math.max(0, Math.min(1, ratio)) * maxScroll;
+  };
+  let dragging = false;
+  let dragMode: 'box' | 'jump' = 'jump';
+  let dragStartY = 0;
+  let dragStartScroll = 0;
+  const hideTip = () => { tip.style.display = 'none'; };
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const rect = wrap.getBoundingClientRect();
+    const g = geometry();
+    const y = e.clientY - rect.top;
+    dragging = true;
+    wrap.classList.add('dragging');
+    try { wrap.setPointerCapture(e.pointerId); } catch {}
+    hideTip();
+    if (y >= g.top && y <= g.top + g.h) {
+      dragMode = 'box';
+      dragStartY = e.clientY;
+      dragStartScroll = scroller.scrollTop;
+    } else {
+      dragMode = 'jump';
+      scrollToRatio((Math.max(0, Math.min(g.contentH, y)) - g.h / 2) / Math.max(1, g.contentH - g.h));
+    }
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    const rect = wrap.getBoundingClientRect();
+    const g = geometry();
+    if (dragging) {
+      if (dragMode === 'box') {
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const density = maxScroll / Math.max(1, g.contentH - g.h);
+        scroller.scrollTop = Math.max(0, Math.min(maxScroll, dragStartScroll + (e.clientY - dragStartY) * density));
+      } else {
+        const y = Math.max(0, Math.min(g.contentH, e.clientY - rect.top));
+        scrollToRatio((y - g.h / 2) / Math.max(1, g.contentH - g.h));
+      }
+      return;
+    }
+    const y = e.clientY - rect.top;
+    if (y < 0 || y > g.contentH) { hideTip(); return; }
+    const line = Math.min(g.total, Math.max(1, Math.round(y / g.lineH)));
+    tip.textContent = 'Ln ' + line;
+    tip.style.display = 'block';
+    tip.style.top = Math.max(0, Math.min(rect.height - 18, y + 8)) + 'px';
+  });
+  const endDrag = (e?: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    wrap.classList.remove('dragging');
+    try { if (e) wrap.releasePointerCapture(e.pointerId); } catch {}
+  };
+  wrap.addEventListener('pointerup', endDrag);
+  wrap.addEventListener('pointercancel', endDrag);
+  wrap.addEventListener('pointerleave', () => { if (!dragging) hideTip(); });
+  wrap.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 30 : 1;
+    scroller.scrollTop += e.deltaY * unit;
+    scheduleMinimapDraw();
+  }, { passive: false });
+  scroller.addEventListener('scroll', () => scheduleMinimapDraw(), { passive: true });
+  if (typeof ResizeObserver !== 'undefined') {
+    minimapObserver = new ResizeObserver(() => scheduleMinimapDraw());
+    minimapObserver.observe(wrap);
+  }
+  scheduleMinimapDraw();
+}
+
+function scheduleMinimapDraw() {
+  if (!minimapCanvas) return;
+  if (minimapRaf) return;
+  minimapRaf = requestAnimationFrame(() => { minimapRaf = 0; drawMinimap(); });
+}
+
+function drawMinimap() {
+  const view = editorView;
+  const canvas = minimapCanvas;
+  if (!view || !canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const scroller = view.scrollDOM;
+  const cssW = canvas.clientWidth || 72;
+  const cssH = canvas.clientHeight || 200;
+  if (cssW <= 0 || cssH <= 0) return;
+  const dpr = window.devicePixelRatio || 1;
+  const pw = Math.round(cssW * dpr);
+  const ph = Math.round(cssH * dpr);
+  if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  const doc = view.state.doc;
+  const total = Math.max(1, doc.lines);
+  const lineH = Math.max(1, Math.min(3, cssH / total));
+  const contentH = Math.min(cssH, total * lineH);
+  const fs = Math.max(2, lineH * 1.7);
+  ctx.font = fs + 'px monospace';
+  ctx.textBaseline = 'top';
+  const style = getComputedStyle(document.documentElement);
+  const textColor = style.getPropertyValue('--text-dim').trim() || '#888888';
+  const accent = style.getPropertyValue('--accent').trim() || '#4fa3ff';
+  const palette = minimapPalette(style, activePath);
+  const cacheKey = (activePath || '') + '|' + palette.comment + palette.string + palette.number + palette.keyword + palette.operator + palette.name + palette.type + palette.property;
+  const maxChars = Math.max(4, Math.floor((cssW - 6) / Math.max(1, fs * 0.58)));
+  const maxLines = Math.min(doc.lines, 20000);
+  const ensureTokens = (): MiniSpan[][] => {
+    if (miniCacheDoc !== view.state.doc || miniCacheKey !== cacheKey) {
+      miniCacheLines = buildMinimapTokens(view, palette);
+      miniCacheDoc = view.state.doc;
+      miniCacheKey = cacheKey;
+    }
+    return miniCacheLines;
+  };
+  const tokens = ensureTokens();
+  const charW = fs * 0.58;
+  const expandTabs = (s: string) => s.replace(/\t/g, '  ');
+  const colAt = (raw: string, idx: number) => {
+    let c = idx;
+    for (let k = 0; k < idx && k < raw.length; k++) if (raw[k] === '\t') c++;
+    return c;
+  };
+  ctx.globalAlpha = 0.75;
+  for (let i = 1; i <= maxLines; i++) {
+    const y = (i - 1) * lineH;
+    if (y > contentH) break;
+    const raw = doc.line(i).text;
+    if (!raw.trim()) continue;
+    const text = expandTabs(raw).trimEnd();
+    const spans = tokens[i - 1];
+    if (!spans || spans.length === 0) {
+      ctx.fillStyle = /^\s*(\/\/|#|\/\*|\*)/.test(text) ? palette.comment : textColor;
+      ctx.fillText(text.slice(0, maxChars), 4, y);
+      continue;
+    }
+    let cursor = 0;
+    for (const [sFrom, sTo, color] of spans) {
+      const cFrom = colAt(raw, sFrom);
+      const cTo = Math.min(maxChars, colAt(raw, sTo));
+      if (cFrom >= maxChars) break;
+      if (cFrom > cursor) {
+        ctx.fillStyle = textColor;
+        ctx.fillText(text.slice(cursor, Math.min(cFrom, maxChars)), 4 + cursor * charW, y);
+      }
+      if (cTo > cFrom) {
+        ctx.fillStyle = color;
+        ctx.fillText(text.slice(cFrom, cTo), 4 + cFrom * charW, y);
+      }
+      cursor = Math.max(cursor, cTo);
+    }
+    if (cursor < maxChars && cursor < text.length) {
+      ctx.fillStyle = textColor;
+      ctx.fillText(text.slice(cursor, maxChars), 4 + cursor * charW, y);
+    }
+  }
+  ctx.globalAlpha = 1;
+  // Viewport box
+  const sh = Math.max(1, scroller.scrollHeight);
+  const maxScroll = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+  const h = Math.max(6, Math.min(contentH, (scroller.clientHeight / sh) * contentH));
+  const ratio = scroller.scrollHeight <= scroller.clientHeight ? 0 : Math.max(0, Math.min(1, scroller.scrollTop / maxScroll));
+  const top = ratio * Math.max(0, contentH - h);
+  ctx.fillStyle = accent;
+  ctx.globalAlpha = 0.16;
+  ctx.fillRect(0, top, cssW, h);
+  ctx.globalAlpha = 0.6;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, top + 0.5, cssW - 1, Math.max(1, h - 1));
+  ctx.globalAlpha = 1;
+  // Diagnostic markers for the active file
+  for (const p of problems) {
+    if (p.file && p.file !== activePath) continue;
+    if (p.line < 1 || p.line > total) continue;
+    const y = (p.line - 1) * lineH;
+    if (y > contentH) continue;
+    ctx.fillStyle = p.code.startsWith('W') ? '#ffb347' : '#ff5555';
+    ctx.fillRect(cssW - 3, y, 3, Math.max(2, lineH));
+  }
+  // Current cursor line marker
+  try {
+    const curLine = doc.lineAt(view.state.selection.main.head).number;
+    const cy = (curLine - 1) * lineH;
+    if (cy <= contentH) {
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.9;
+      ctx.fillRect(0, cy, 2, Math.max(2, lineH));
+      ctx.globalAlpha = 1;
+    }
+  } catch {}
+}
+
+function updateBreadcrumb() {
+  const bar = document.getElementById('editor-breadcrumb');
+  const el = document.getElementById('breadcrumb-text');
+  if (!el) return;
+  if (!activePath) { el.textContent = ''; if (bar) bar.style.display = 'none'; return; }
+  if (bar) bar.style.display = '';
+  const parts = activePath.replace(/^untitled:/, '').split(/[\\/]/).filter(Boolean);
+  const shown = parts.length > 4 ? ['…', ...parts.slice(-4)] : parts;
+  let text = shown.join('  ›  ');
+  if (editorView) {
+    const pos = editorView.state.selection.main.head;
+    const doc = editorView.state.doc;
+    const lineNo = doc.lineAt(pos).number;
+    let symbol = '';
+    for (let i = lineNo; i >= 1; i--) {
+      const t = doc.line(i).text;
+      const m = t.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|def|fn|func|class|interface|struct|impl|enum|type)\s+([A-Za-z_][\w]*)/)
+        || t.match(/^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>/);
+      if (m) { symbol = m[1]; break; }
+    }
+    if (symbol) text += '  ›  ' + symbol;
+  }
+  el.textContent = text;
+}
+
+const bracketColorPlugin = ViewPlugin.fromClass(class {
+  decorations: any;
+  constructor(view: EditorView) { this.decorations = this.build(view); }
+  update(update: any) { if (update.docChanged || update.viewportChanged) this.decorations = this.build(update.view); }
+  build(view: EditorView) {
+    const builder = new RangeSetBuilder<Decoration>();
+    const text = view.state.doc.toString();
+    const depthAt = new Array(text.length).fill(-1);
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '(' || ch === '{' || ch === '[') {
+        depthAt[i] = depth % 3;
+        depth++;
+      } else if (ch === ')' || ch === '}' || ch === ']') {
+        depth = Math.max(0, depth - 1);
+        depthAt[i] = depth % 3;
+      }
+    }
+    for (const { from, to } of view.visibleRanges) {
+      for (let i = from; i < to; i++) {
+        const d = depthAt[i];
+        if (d >= 0) {
+          builder.add(i, i + 1, Decoration.mark({ class: 'bracket-depth-' + d }));
+        }
+      }
+    }
+    return builder.finish();
+  }
+}, { decorations: (v: any) => v.decorations });
+
+const indentGuidePlugin = ViewPlugin.fromClass(class {
+  decorations: any;
+  constructor(view: EditorView) { this.decorations = this.build(view); }
+  update(update: any) { if (update.docChanged || update.viewportChanged) this.decorations = this.build(update.view); }
+  build(view: EditorView) {
+    const builder = new RangeSetBuilder<Decoration>();
+    const tab = Math.max(1, editorSettings.tabSize);
+    const doc = view.state.doc;
+    for (const { from, to } of view.visibleRanges) {
+      let pos = from;
+      while (pos <= to) {
+        const line = doc.lineAt(pos);
+        const ws = (line.text.match(/^[ \t]*/) || [''])[0];
+        let cols = 0;
+        for (const ch of ws) cols += ch === '\t' ? tab - (cols % tab) : 1;
+        const levels = Math.min(12, Math.floor(cols / tab));
+        if (levels > 0) builder.add(line.from, line.from, Decoration.line({ class: 'cm-indent-line cm-indent-' + levels }));
+        pos = line.to + 1;
+      }
+    }
+    return builder.finish();
+  }
+}, { decorations: (v: any) => v.decorations });
+
 const editorTheme = EditorView.theme({
   '&': { color: 'var(--text)', backgroundColor: 'var(--panel)' },
   '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--muted-2)', border: 'none' },
@@ -573,6 +975,9 @@ const editorTheme = EditorView.theme({
 async function renderEditor() {
   const host = document.getElementById('editor-host');
   if (!host) return;
+  if (minimapObserver) { minimapObserver.disconnect(); minimapObserver = null; }
+  minimapCanvas = null;
+  if (!splitEnabled) focusedPane = 'main';
   if (editorView) { editorView.destroy(); editorView = null; }
   host.innerHTML = '';
   if (!activePath) { host.textContent = 'Open a file to edit.'; updateStatusBar(); return; }
@@ -600,38 +1005,6 @@ async function renderEditor() {
   }
   return insertNewlineAndIndent(view);
 }
-
-const bracketColorPlugin = ViewPlugin.fromClass(class {
-  decorations: any;
-  constructor(view: EditorView) { this.decorations = this.build(view); }
-  update(update: any) { if (update.docChanged || update.viewportChanged) this.decorations = this.build(update.view); }
-  build(view: EditorView) {
-    const builder = new RangeSetBuilder<Decoration>();
-    // Build depth map over whole doc for consistent nesting
-    const text = view.state.doc.toString();
-    const depthAt = new Array(text.length).fill(-1);
-    let depth = 0;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (ch === '(' || ch === '{' || ch === '[') {
-        depthAt[i] = depth % 3;
-        depth++;
-      } else if (ch === ')' || ch === '}' || ch === ']') {
-        depth = Math.max(0, depth - 1);
-        depthAt[i] = depth % 3;
-      }
-    }
-    for (const { from, to } of view.visibleRanges) {
-      for (let i = from; i < to; i++) {
-        const d = depthAt[i];
-        if (d >= 0) {
-          builder.add(i, i + 1, Decoration.mark({ class: 'bracket-depth-' + d }));
-        }
-      }
-    }
-    return builder.finish();
-  }
-}, { decorations: (v: any) => v.decorations });
 
    const isHtml = /\.html?$/i.test(f.name || activePath || '');
    const isPy = /\.py$/i.test(f.name || activePath || '');
@@ -663,9 +1036,22 @@ const bracketColorPlugin = ViewPlugin.fromClass(class {
    const isOcaml = /\.mli?$/i.test(f.name || activePath || '');
    const langExt = isHtml ? htmlLanguage : isPy ? pyLanguage : (isJs || isTs) ? jsLanguage : isCss ? cssLanguage : isRs ? rsLanguage : isJar ? javaLanguage : isPhp ? phpLanguage : (isCpp || isC) ? cppLanguage : isCs ? csharpLanguage : isSh ? shLanguage : isPs1 ? ps1Language : isBat ? batLanguage : isDart ? dartLanguage : isFs ? fsharpLanguage : isGo ? goLanguage : isGit ? gitLanguage : isFortran ? fortranLanguage : isKotlin ? kotlinLanguage : isJule ? juleLanguage : isNim ? nimLanguage : isLua ? luaLanguage : isLuau ? luauLanguage : isJson ? jsonLanguage : isJulia ? juliaLanguage : isPerl ? perlLanguage : isOcaml ? ocamlLanguage : akkharaLanguage;
    const hlExt = isHtml ? htmlHighlighting : isPy ? pyHighlighting : (isJs || isTs) ? jsHighlighting : isCss ? cssHighlighting : isRs ? rsHighlighting : isJar ? javaHighlighting : isPhp ? phpHighlighting : (isCpp || isC) ? cppHighlighting : isCs ? csharpHighlighting : isSh ? shHighlighting : isPs1 ? ps1Highlighting : isBat ? batHighlighting : isDart ? dartHighlighting : isFs ? fsharpHighlighting : isGo ? goHighlighting : isGit ? gitHighlighting : isFortran ? fortranHighlighting : isKotlin ? kotlinHighlighting : isJule ? juleHighlighting : isNim ? nimHighlighting : isLua ? luaHighlighting : isLuau ? luauHighlighting : isJson ? jsonHighlighting : isJulia ? juliaHighlighting : isPerl ? perlHighlighting : isOcaml ? ocamlHighlighting : akkharaHighlighting;
-   const exts: any[] = [editorTheme, langExt, hlExt, autocompletion({ override: [akkharaCompletion] }), search(), keymap.of([...completionKeymap, ...closeBracketsKeymap, ...searchKeymap, { key: 'Tab', run: acceptCompletion }, { key: 'Enter', run: smartEnter }, indentWithTab]), EditorView.updateListener.of((u) => { if (u.selectionSet || u.docChanged) updateStatusBar(); })];
+   const primaryPath = activePath;
+   const exts: any[] = [editorTheme, langExt, hlExt, autocompletion({ override: [akkharaCompletion] }), search(), keymap.of([...completionKeymap, ...closeBracketsKeymap, ...searchKeymap, ...foldKeymap, { key: 'Tab', run: acceptCompletion }, { key: 'Enter', run: smartEnter }, indentWithTab]),    EditorView.updateListener.of((u) => {
+     if (u.selectionSet || u.docChanged) { updateStatusBar(); scheduleMinimapDraw(); }
+     if (u.docChanged) {
+       syncInlineDiagnostics();
+       const of = openFiles.get(primaryPath);
+       if (of) {
+         const cur = u.state.doc.toString();
+         if (cur !== of.content) { of.dirty = true; of.content = cur; renderTabs(); }
+       }
+     }
+   })];
    if (editorSettings.autoCloseBrackets) exts.push(closeBrackets());
-   if (editorSettings.bracketColorization) exts.push(bracketColorPlugin);
+   if (editorSettings.bracketColorization) { exts.push(bracketColorPlugin); exts.push(bracketMatching()); }
+   if (editorSettings.indentGuides) exts.push(indentGuidePlugin);
+   if (editorSettings.codeFolding) { exts.push(codeFolding()); exts.push(foldGutter()); }
    if (editorSettings.lineNumbers) exts.push(lineNumbers());
    if (editorSettings.highlightActiveLine) exts.push(highlightActiveLine());
    if (editorSettings.showWhitespace) exts.push(highlightWhitespace());
@@ -673,26 +1059,273 @@ const bracketColorPlugin = ViewPlugin.fromClass(class {
    exts.push(EditorState.tabSize.of(editorSettings.tabSize));
    exts.push(indentUnit.of(' '.repeat(Math.max(1, editorSettings.tabSize))));
    const state = EditorState.create({ doc: f.content, extensions: exts });
-  editorView = new EditorView({ state, parent: host });
+  if (splitView) { splitView.destroy(); splitView = null; }
+  let splitRoot: HTMLElement | null = null;
+  const editorWrap = document.createElement('div');
+  editorWrap.className = 'editor-wrap';
+  if (splitEnabled) {
+    splitRoot = document.createElement('div');
+    splitRoot.className = 'editor-split';
+    host.appendChild(splitRoot);
+    splitRoot.appendChild(editorWrap);
+  } else {
+    host.appendChild(editorWrap);
+  }
+  editorView = new EditorView({ state, parent: editorWrap });
+  try { editorView.dom.style.setProperty('--indent-guide-step', (editorView.defaultCharacterWidth * editorSettings.tabSize) + 'px'); } catch {}
+  if (editorSettings.minimap) attachMinimap(editorWrap);
+
+  if (splitEnabled && splitRoot) buildSplitPane(splitRoot);
   editorView.dom.classList.toggle('no-cursor-blink', !editorSettings.cursorBlink);
   editorView.dom.classList.toggle('smooth-scroll', editorSettings.smoothScroll);
-  editorView.dom.addEventListener('input', () => {
-    if (!activePath) return;
-    const cur = editorView!.state.doc.toString();
-    const of = openFiles.get(activePath)!;
-    if (cur !== of.content) { of.dirty = true; of.content = cur; renderTabs(); }
-  });
+  editorView.dom.classList.toggle('cursor-style-block', editorSettings.cursorStyle === 'block');
+  editorView.dom.classList.toggle('cursor-style-underline', editorSettings.cursorStyle === 'underline');
+  editorView.dom.classList.toggle('smooth-caret', editorSettings.smoothCaret);
+  editorView.dom.addEventListener('focusin', () => { focusedPane = 'main'; });
   updateStatusBar();
+  syncInlineDiagnostics();
 }
 
+function languageExtsFor(path: string, name?: string): any[] {
+  const n = name || path;
+  const isHtml = /\.html?$/i.test(n);
+  const isPy = /\.py$/i.test(n);
+  const isJs = /\.js$/i.test(n);
+  const isTs = /\.ts$/i.test(n);
+  const isCss = /\.css$/i.test(n);
+  const isRs = /\.rs$/i.test(n);
+  const isJar = /\.jar$/i.test(n);
+  const isPhp = /\.php$/i.test(n);
+  const isCpp = /\.(cpp|cc|cxx|hpp|h)$/i.test(n);
+  const isC = /\.c$/i.test(n);
+  const isCs = /\.cs$/i.test(n);
+  const isSh = /\.(sh|bash)$/i.test(n);
+  const isPs1 = /\.ps(m?1|d1)$/i.test(n);
+  const isBat = /\.(bat|cmd)$/i.test(n);
+  const isDart = /\.dart$/i.test(n);
+  const isFs = /\.fs(x|i)?$/i.test(n);
+  const isGo = /\.go$/i.test(n);
+  const isGit = /(^|[\\/])\.git(ignore|attributes|config)$/i.test(n) || /COMMIT_EDITMSG$/i.test(n);
+  const isFortran = /\.(f|for|f90|f95|f03|f08|fpp)$/i.test(n);
+  const isKotlin = /\.kt(s)?$/i.test(n);
+  const isJule = /\.jule$/i.test(n);
+  const isNim = /\.nim(s|ble)?$/i.test(n);
+  const isLua = /\.lua$/i.test(n);
+  const isLuau = /\.luau$/i.test(n);
+  const isJson = /\.json$/i.test(n);
+  const isJulia = /\.jl$/i.test(n);
+  const isPerl = /\.(pl|pm|t)$/i.test(n);
+  const isOcaml = /\.mli?$/i.test(n);
+  const langExt = isHtml ? htmlLanguage : isPy ? pyLanguage : (isJs || isTs) ? jsLanguage : isCss ? cssLanguage : isRs ? rsLanguage : isJar ? javaLanguage : isPhp ? phpLanguage : (isCpp || isC) ? cppLanguage : isCs ? csharpLanguage : isSh ? shLanguage : isPs1 ? ps1Language : isBat ? batLanguage : isDart ? dartLanguage : isFs ? fsharpLanguage : isGo ? goLanguage : isGit ? gitLanguage : isFortran ? fortranLanguage : isKotlin ? kotlinLanguage : isJule ? juleLanguage : isNim ? nimLanguage : isLua ? luaLanguage : isLuau ? luauLanguage : isJson ? jsonLanguage : isJulia ? juliaLanguage : isPerl ? perlLanguage : isOcaml ? ocamlLanguage : akkharaLanguage;
+  const hlExt = isHtml ? htmlHighlighting : isPy ? pyHighlighting : (isJs || isTs) ? jsHighlighting : isCss ? cssHighlighting : isRs ? rsHighlighting : isJar ? javaHighlighting : isPhp ? phpHighlighting : (isCpp || isC) ? cppHighlighting : isCs ? csharpHighlighting : isSh ? shHighlighting : isPs1 ? ps1Highlighting : isBat ? batHighlighting : isDart ? dartHighlighting : isFs ? fsharpHighlighting : isGo ? goHighlighting : isGit ? gitHighlighting : isFortran ? fortranHighlighting : isKotlin ? kotlinHighlighting : isJule ? juleHighlighting : isNim ? nimHighlighting : isLua ? luaHighlighting : isLuau ? luauHighlighting : isJson ? jsonHighlighting : isJulia ? juliaHighlighting : isPerl ? perlHighlighting : isOcaml ? ocamlHighlighting : akkharaHighlighting;
+  return [langExt, hlExt];
+}
+
+function applyEditorDomClasses(view: EditorView) {
+  view.dom.classList.toggle('no-cursor-blink', !editorSettings.cursorBlink);
+  view.dom.classList.toggle('smooth-scroll', editorSettings.smoothScroll);
+  view.dom.classList.toggle('cursor-style-block', editorSettings.cursorStyle === 'block');
+  view.dom.classList.toggle('cursor-style-underline', editorSettings.cursorStyle === 'underline');
+  view.dom.classList.toggle('smooth-caret', editorSettings.smoothCaret);
+  try { view.dom.style.setProperty('--indent-guide-step', (view.defaultCharacterWidth * editorSettings.tabSize) + 'px'); } catch {}
+}
+
+function secondaryExtensions(filePath: string): any[] {
+  const f = openFiles.get(filePath);
+  const exts: any[] = [
+    editorTheme,
+    ...languageExtsFor(filePath, f?.name),
+    autocompletion({ override: [akkharaCompletion] }),
+    search(),
+    keymap.of([...completionKeymap, ...closeBracketsKeymap, ...searchKeymap, ...foldKeymap, { key: 'Tab', run: acceptCompletion }, indentWithTab]),
+    EditorView.updateListener.of((u) => {
+      if (!u.docChanged) return;
+      const of = openFiles.get(filePath);
+      if (!of) return;
+      const cur = u.state.doc.toString();
+      if (cur !== of.content) { of.dirty = true; of.content = cur; renderTabs(); }
+    }),
+  ];
+  if (editorSettings.autoCloseBrackets) exts.push(closeBrackets());
+  if (editorSettings.bracketColorization) { exts.push(bracketColorPlugin); exts.push(bracketMatching()); }
+  if (editorSettings.indentGuides) exts.push(indentGuidePlugin);
+  if (editorSettings.codeFolding) { exts.push(codeFolding()); exts.push(foldGutter()); }
+  if (editorSettings.lineNumbers) exts.push(lineNumbers());
+  if (editorSettings.highlightActiveLine) exts.push(highlightActiveLine());
+  if (editorSettings.showWhitespace) exts.push(highlightWhitespace());
+  if (editorSettings.wordWrap) exts.push(EditorView.lineWrapping);
+  exts.push(EditorState.tabSize.of(editorSettings.tabSize));
+  exts.push(indentUnit.of(' '.repeat(Math.max(1, editorSettings.tabSize))));
+  return exts;
+}
+
+function updateSplitButton() {
+  const b = document.getElementById('btn-split');
+  if (b) {
+    b.textContent = splitEnabled ? 'Unsplit' : 'Split';
+    b.title = (splitEnabled ? 'Close split editor' : 'Split editor') + ' (Ctrl+\\)';
+    b.classList.toggle('active', splitEnabled);
+  }
+  const mb = document.getElementById('mob-split');
+  if (mb) {
+    mb.textContent = splitEnabled ? 'Unsplit' : 'Split';
+    mb.title = splitEnabled ? 'Close split editor' : 'Split editor';
+    mb.classList.toggle('active', splitEnabled);
+    mb.setAttribute('aria-pressed', String(splitEnabled));
+  }
+}
+
+function toggleSplitEditor() {
+  if (!activePath) return;
+  splitEnabled = !splitEnabled;
+  updateSplitButton();
+  renderEditor();
+}
+
+function focusPane(pane: 'main' | 'split') {
+  if (pane === 'split') {
+    if (!splitEnabled || !splitView) return;
+    focusedPane = 'split';
+    splitView.focus();
+  } else {
+    if (!editorView) return;
+    focusedPane = 'main';
+    editorView.focus();
+  }
+}
+
+function buildSplitPane(splitRoot: HTMLElement) {
+  splitRoot.querySelectorAll('.split-divider, .split-pane').forEach(el => el.remove());
+  if (splitView) { splitView.destroy(); splitView = null; }
+  focusedPane = 'main';
+  const keys = [...openFiles.keys()];
+  if (!splitPath || !openFiles.has(splitPath) || splitPath === activePath) {
+    splitPath = keys.find(k => k !== activePath) || null;
+  }
+  const divider = document.createElement('div');
+  divider.className = 'split-divider';
+  const pane = document.createElement('div');
+  pane.className = 'split-pane';
+  const header = document.createElement('div');
+  header.className = 'split-header';
+  const sel = document.createElement('select');
+  sel.title = 'File in split pane';
+  for (const p of keys) {
+    const o = document.createElement('option');
+    o.value = p;
+    o.textContent = openFiles.get(p)!.name;
+    if (p === splitPath) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.addEventListener('change', () => { splitPath = sel.value; buildSplitPane(splitRoot); });
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'tool-btn';
+  closeBtn.textContent = '✕';
+  closeBtn.title = 'Close split';
+  closeBtn.addEventListener('click', () => { splitEnabled = false; updateSplitButton(); renderEditor(); });
+  header.append(sel, closeBtn);
+  pane.appendChild(header);
+  if (!splitPath) {
+    const hint = document.createElement('div');
+    hint.className = 'split-hint';
+    hint.textContent = 'Open a second file to view it here.';
+    pane.appendChild(hint);
+  } else {
+    const host = document.createElement('div');
+    host.className = 'split-host';
+    pane.appendChild(host);
+    const f = openFiles.get(splitPath)!;
+    const state = EditorState.create({ doc: f.content, extensions: secondaryExtensions(splitPath) });
+    splitView = new EditorView({ state, parent: host });
+    applyEditorDomClasses(splitView);
+    splitView.dom.addEventListener('focusin', () => { focusedPane = 'split'; });
+  }
+  splitRoot.append(divider, pane);
+}
+
+function syncInlineDiagnostics() {
+  if (!editorView || !activePath) return;
+  const doc = editorView.state.doc;
+  const diags: Diagnostic[] = [];
+  for (const p of problems) {
+    if (p.file && p.file !== activePath) continue;
+    if (p.line < 1 || p.line > doc.lines) continue;
+    const line = doc.line(p.line);
+    let from = line.from;
+    let to = line.to;
+    const lead = (line.text.match(/^\s*/) || [''])[0].length;
+    from = Math.min(to, line.from + lead);
+    if (to <= from) to = Math.min(doc.length, from + 1);
+    diags.push({
+      from,
+      to,
+      severity: p.code.startsWith('W') ? 'warning' : 'error',
+      message: p.text,
+    });
+  }
+  try { editorView.dispatch(setDiagnostics(editorView.state, diags)); } catch {}
+  scheduleMinimapDraw();
+}
+
+function languageForPath(p: string | null): string {
+  if (!p) return 'Plain Text';
+  const ext = p.split('.').pop()?.toLowerCase() || '';
+  const map: Record<string,string> = {
+    akk: 'Akkhara', py: 'Python', js: 'JavaScript', ts: 'TypeScript', html: 'HTML', htm: 'HTML',
+    css: 'CSS', rs: 'Rust', java: 'Java', cpp: 'C++', cc: 'C++', c: 'C', cs: 'C#', go: 'Go',
+    json: 'JSON', md: 'Markdown', sh: 'Shell', ps1: 'PowerShell', bat: 'Batch', lua: 'Lua',
+    kt: 'Kotlin', dart: 'Dart', php: 'PHP', rb: 'Ruby', swift: 'Swift', xml: 'XML', yml: 'YAML', yaml: 'YAML'
+  };
+  return map[ext] || 'Plain Text';
+}
+
+async function refreshStatusBarBranch() {
+  const el = document.getElementById('status-git');
+  if (!el) return;
+  if (!rootPath) { el.textContent = ''; return; }
+  try {
+    const cmd = Command.create('git', ['branch', '--show-current'], { cwd: rootPath });
+    const res = await cmd.execute();
+    const branch = (res.stdout || '').trim();
+    el.textContent = branch ? '⎇ ' + branch : '';
+  } catch { el.textContent = ''; }
+}
+
+function setStatusProgress(text: string) {
+  const el = document.getElementById('status-progress');
+  if (!el) return;
+  el.textContent = text;
+  el.style.display = text ? '' : 'none';
+}
+function clearStatusProgress() { setStatusProgress(''); }
 function updateStatusBar() {
+  updateBreadcrumb();
+  scheduleMinimapDraw();
   const el = document.getElementById('status-bar');
   if (!el) return;
-  if (!editorView) { el.textContent = 'Ln 1, Col 1'; return; }
-  const pos = editorView.state.selection.main.head;
-  const line = editorView.state.doc.lineAt(pos);
-  const col = pos - line.from + 1;
-  el.textContent = `Ln ${line.number}, Col ${col}`;
+  el.innerHTML = '';
+  const mk = (text: string, id?: string) => {
+    const s = document.createElement('span');
+    if (id) s.id = id;
+    s.textContent = text;
+    s.style.marginRight = '14px';
+    return s;
+  };
+  if (!editorView) {
+    el.appendChild(mk('Ln 1, Col 1'));
+  } else {
+    const pos = editorView.state.selection.main.head;
+    const line = editorView.state.doc.lineAt(pos);
+    const col = pos - line.from + 1;
+    el.appendChild(mk(`Ln ${line.number}, Col ${col}`));
+  }
+  el.appendChild(mk('UTF-8'));
+  el.appendChild(mk(languageForPath(activePath)));
+  el.appendChild(mk('', 'status-git'));
+  const prog = mk('', 'status-progress');
+  prog.style.display = 'none';
+  el.appendChild(prog);
+  void refreshStatusBarBranch();
 }
 
 function formatContent(text: string): string {
@@ -700,15 +1333,19 @@ function formatContent(text: string): string {
   return text.split('\n').map(l => l.replace(/[ \t]+$/, '')).join('\n');
 }
 async function saveActive() {
-  if (!activePath) return;
-  const f = openFiles.get(activePath)!;
-  const original = editorView ? editorView.state.doc.toString() : f.content;
+  const target = (splitEnabled && focusedPane === 'split' && splitPath) ? splitPath : activePath;
+  if (!target) return;
+  if (target.startsWith('untitled:')) { await saveUntitledFile(target); return; }
+  const f = openFiles.get(target);
+  if (!f) return;
+  const view = target === activePath ? editorView : (target === splitPath ? splitView : null);
+  const original = view ? view.state.doc.toString() : f.content;
   let content = formatContent(original);
-  if (editorView && content !== original) {
-    editorView.dispatch({ changes: { from: 0, to: editorView.state.doc.length, insert: content } });
+  if (view && content !== original) {
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
   }
   try {
-    await writeTextFile(activePath, content);
+    await writeTextFile(target, content);
     f.content = content;
     f.dirty = false;
     renderTabs();
@@ -718,10 +1355,7 @@ async function saveActive() {
 // Menu: File -> Save
 document.querySelectorAll('.menu-btn').forEach(b => {
   if (b.textContent === 'File') {
-    b.addEventListener('click', () => {
-      // simple: save on click
-      saveActive();
-    });
+    b.addEventListener('click', (e) => { e.preventDefault(); showFileMenu(e as MouseEvent); });
   }
   if (b.textContent === 'Edit') {
     b.addEventListener('click', (e) => { e.preventDefault(); showEditMenu(e as MouseEvent); });
@@ -777,6 +1411,89 @@ window.addEventListener('keydown', async (e) => {
     e.preventDefault();
     saveActive();
   }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.shiftKey && !e.altKey) {
+    // Ctrl+K alone -> save all files
+    e.preventDefault();
+    saveAllFiles();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    newUntitledFile();
+  }
+  if (e.ctrlKey && e.altKey && e.metaKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    newFile();
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    newWindow();
+  }
+  // Split editor shortcuts
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
+    e.preventDefault();
+    toggleSplitEditor();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '1') {
+    e.preventDefault();
+    focusPane('main');
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '2') {
+    e.preventDefault();
+    focusPane('split');
+    return;
+  }
+  // Terminal shortcuts
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === '`') {
+    e.preventDefault();
+    setTerminalVisible(!terminalVisible);
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === '`') {
+    e.preventDefault();
+    (async () => {
+      const sess = createTerminalSession();
+      if (!sess) return;
+      switchTerminal(sess);
+      await setTerminalVisible(true);
+      await restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined);
+      sess.input.focus();
+    })();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'PageDown') {
+    if (terminals.length >= 2 && activeTerminal) {
+      e.preventDefault();
+      const i = terminals.indexOf(activeTerminal);
+      switchTerminal(terminals[(i + 1) % terminals.length]);
+    }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'PageUp') {
+    if (terminals.length >= 2 && activeTerminal) {
+      e.preventDefault();
+      const i = terminals.indexOf(activeTerminal);
+      switchTerminal(terminals[(i - 1 + terminals.length) % terminals.length]);
+    }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'w') {
+    if (activeTerminal && (document.activeElement === (activeTerminal as any).input || terminalVisible)) {
+      e.preventDefault();
+      closeTerminalSession(activeTerminal);
+    }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (activeEl && activeEl.id === 'term-input') {
+      e.preventDefault();
+      if (!activeTerminal) return;
+      activeTerminal.state.lines = [[]];
+      activeTerminal.state.cursor = { row: 0, col: 0 };
+      termState = activeTerminal.state;
+      renderTerminal();
+      if (termOutput) { fitTerminalCanvas(); termOutput.scrollTop = 0; }
+    }
+  }
   if (e.key === 'F5') {
     e.preventDefault();
     runFile();
@@ -805,21 +1522,10 @@ function showMenu(ev: MouseEvent, items: { label: string; fn: () => void }[]) {
   m.style.left = ev.clientX + 'px';
   m.style.top = ev.clientY + 'px';
   m.style.zIndex = '10000';
-  m.style.background = 'var(--panel)';
-  m.style.border = '1px solid var(--border)';
-  m.style.borderRadius = '6px';
-  m.style.padding = '4px 0';
-  m.style.minWidth = '160px';
-  m.style.boxShadow = '0 6px 16px rgba(0,0,0,0.5)';
   for (const it of items) {
     const row = document.createElement('div');
+    row.className = 'ctx-menu-item';
     row.textContent = it.label;
-    row.style.padding = '6px 14px';
-    row.style.cursor = 'pointer';
-    row.style.color = 'var(--text)';
-    row.style.fontSize = '13px';
-    row.addEventListener('mouseenter', () => { row.style.background = 'var(--active)'; });
-    row.addEventListener('mouseleave', () => { row.style.background = ''; });
     row.addEventListener('click', (e) => { e.stopPropagation(); m.remove(); try { it.fn(); } catch (err) { console.error(err); } });
     m.appendChild(row);
   }
@@ -924,6 +1630,67 @@ function showTabContextMenu(ev: MouseEvent, path: string) {
   showMenu(ev, items);
 }
 
+let untitledCounter = 1;
+
+async function saveAllFiles() {
+  const total = openFiles.size;
+  let i = 0;
+  setStatusProgress('Saving...');
+  for (const p of [...openFiles.keys()]) {
+    i++;
+    setStatusProgress(`Saving ${i}/${total}`);
+    await saveFile(p);
+  }
+  clearStatusProgress();
+}
+
+async function newUntitledFile() {
+  const name = 'Untitled-' + untitledCounter++;
+  const path = 'untitled:' + name;
+  openFiles.set(path, { path, name: name + '.txt', content: '', dirty: false });
+  activateTab(path);
+  renderTabs();
+  renderEditor();
+}
+
+async function saveUntitledFile(p: string) {
+  const f = openFiles.get(p);
+  if (!f) return;
+  const dest = await saveDialog({ defaultPath: f.name });
+  if (!dest) return;
+  const content = (p === activePath && editorView) ? editorView.state.doc.toString() : f.content;
+  try {
+    await writeTextFile(dest, content);
+    const name = dest.split(/[\\\/]/).pop() || dest;
+    openFiles.delete(p);
+    f.path = dest; f.name = name; f.content = content; f.dirty = false;
+    openFiles.set(dest, f);
+    if (activePath === p) activePath = dest;
+    renderTabs();
+    renderEditor();
+  } catch (e) { alert('Save failed: ' + e); }
+}
+
+async function newWindow() {
+  try {
+    const label = 'window-' + Date.now();
+    const w = new WebviewWindow(label, { url: '/', title: 'Akkhara Editor', width: 1200, height: 800 });
+    w.once('tauri://error', (e) => { console.error(e); alert('New window failed: ' + e); });
+  } catch (e) { alert('New window failed: ' + e); }
+}
+
+function showFileMenu(ev: MouseEvent) {
+  const items: { label: string; fn: () => void }[] = [
+    { label: 'Save All Files (Ctrl+K)', fn: () => { void saveAllFiles(); } },
+    { label: 'Save File (Ctrl+S)', fn: () => { void saveActive(); } },
+    { label: 'Open Folder (Ctrl+K O)', fn: () => { void openFolder(); } },
+    { label: 'New Text File (Ctrl+N)', fn: () => { void newUntitledFile(); } },
+    { label: 'New File... (Ctrl+Alt+Win+N)', fn: () => { void newFile(); } },
+    { label: 'New Window (Ctrl+Shift+N)', fn: () => { void newWindow(); } },
+  ];
+  showMenu(ev, items);
+}
+
 function showEditMenu(ev: MouseEvent) {
   const items: {label:string, fn:()=>void}[] = [
     { label: 'Undo', fn: () => { if (editorView) undo(editorView); } },
@@ -973,7 +1740,7 @@ function showSelectionMenu(ev: MouseEvent) {
 function showViewMenu(ev: MouseEvent) {
   const items: {label:string, fn:()=>void}[] = [
     { label: 'Toggle Sidebar', fn: () => { const el = document.querySelector('aside.activitybar') as HTMLElement; if (el) el.style.display = el.style.display === 'none' ? '' : 'none'; } },
-    { label: 'Toggle Terminal', fn: async () => { await setTerminalVisible(!terminalVisible); } },
+    { label: 'Toggle Terminal (Ctrl+`)', fn: async () => { await setTerminalVisible(!terminalVisible); } },
     { label: 'Toggle Problems', fn: () => { const el = document.getElementById('problems-panel'); if (el) el.style.display = el.style.display === 'none' ? '' : 'none'; } },
     { label: 'Toggle Status Bar', fn: () => { const el = document.getElementById('status-bar'); if (el) el.style.display = el.style.display === 'none' ? '' : 'none'; } },
     { label: 'Toggle Activity Bar', fn: () => { const el = document.querySelector('aside.activitybar') as HTMLElement; if (el) el.style.display = el.style.display === 'none' ? '' : 'none'; } },
@@ -1024,7 +1791,7 @@ function showGoMenu(ev: MouseEvent) {
 function showHelpMenu(ev: MouseEvent) {
   const items: {label:string, fn:()=>void}[] = [
     { label: 'Welcome', fn: () => { alert('Welcome to Akkhara Editor'); } },
-    { label: 'Documentation', fn: async () => { try { await openPath('https://akkhara-editor.local'); } catch {} } },
+    { label: 'Documentation', fn: async () => { try { await openPath('https://xhastudio.github.io/Akkhara_Web/'); } catch {} } },
     { label: 'Keyboard Shortcuts', fn: () => { alert('Ctrl+S Save, Ctrl+B Build, F5 Run, Delete Delete files'); } },
     { label: 'Report Issue', fn: async () => { try { await openPath('https://github.com/akkhara/editor/issues'); } catch {} } },
     { label: 'Toggle Developer Tools', fn: () => { /* no-op in web view */ alert('Developer tools not available'); } },
@@ -1055,7 +1822,7 @@ function closeTerminalSession(sess: TermSession) {
 
 function showTerminalMenu(ev: MouseEvent) {
   const items: {label:string, fn:()=>void}[] = [
-    { label: 'New Terminal', fn: async () => {
+    { label: 'New Terminal (Ctrl+Shift+`)', fn: async () => {
       const sess = createTerminalSession();
       if (!sess) return;
       switchTerminal(sess);
@@ -1071,7 +1838,7 @@ function showTerminalMenu(ev: MouseEvent) {
       await restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined);
       sess.input.focus();
     } },
-    { label: 'Clear Terminal', fn: async () => {
+    { label: 'Clear Terminal (Ctrl+L)', fn: async () => {
       if (!activeTerminal) return;
       activeTerminal.state.lines = [[]];
       activeTerminal.state.cursor = { row: 0, col: 0 };
@@ -1084,20 +1851,20 @@ function showTerminalMenu(ev: MouseEvent) {
       await restartTerminalSession(activeTerminal, rootPath || undefined, selectedShell || undefined);
       activeTerminal.input.focus();
     } },
-    { label: 'Toggle Terminal', fn: async () => { await setTerminalVisible(!terminalVisible); } },
-    { label: 'Next Terminal', fn: () => {
+    { label: 'Toggle Terminal (Ctrl+`)', fn: async () => { await setTerminalVisible(!terminalVisible); } },
+    { label: 'Next Terminal (Ctrl+PageDown)', fn: () => {
       if (terminals.length < 2 || !activeTerminal) return;
       const i = terminals.indexOf(activeTerminal);
       const next = terminals[(i + 1) % terminals.length];
       switchTerminal(next);
     } },
-    { label: 'Previous Terminal', fn: () => {
+    { label: 'Previous Terminal (Ctrl+PageUp)', fn: () => {
       if (terminals.length < 2 || !activeTerminal) return;
       const i = terminals.indexOf(activeTerminal);
       const prev = terminals[(i - 1 + terminals.length) % terminals.length];
       switchTerminal(prev);
     } },
-    { label: 'Close Terminal', fn: () => {
+    { label: 'Close Terminal (Ctrl+Shift+W)', fn: () => {
       if (!activeTerminal) return;
       closeTerminalSession(activeTerminal);
     } },
@@ -1365,6 +2132,7 @@ function collectProblems(chunk: string, file?: string) {
 
 function renderProblemsPanel() {
   const list = document.getElementById('problems-list');
+  syncInlineDiagnostics();
   if (!list) return;
   list.innerHTML = '';
   for (const p of problems) {
@@ -1437,10 +2205,61 @@ function renderSettings(c: HTMLElement) {
         if (ck) ck.textContent = on ? '✓' : '';
       });
       syncTerminalTheme();
+      scheduleMinimapDraw();
     });
     grid.appendChild(card);
   }
   c.appendChild(grid);
+
+  const accentTitle = document.createElement('div');
+  accentTitle.className = 'settings-section-title';
+  accentTitle.textContent = 'Accent Color';
+  c.appendChild(accentTitle);
+  const accentRow = document.createElement('div');
+  accentRow.style.display = 'flex';
+  accentRow.style.gap = '8px';
+  accentRow.style.flexWrap = 'wrap';
+  const accents = [
+    { name: 'Blue', color: '#4fa3ff' },
+    { name: 'Purple', color: '#b388ff' },
+    { name: 'Green', color: '#00ff41' },
+    { name: 'Orange', color: '#ff6a00' },
+    { name: 'Pink', color: '#ff2bd6' },
+    { name: 'Cyan', color: '#00f0ff' },
+    { name: 'Reset', color: '' },
+  ];
+  const savedAccent = (() => { try { return localStorage.getItem('accentColor') || ''; } catch { return ''; } })();
+  for (const a of accents) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = a.name;
+    btn.style.width = '28px';
+    btn.style.height = '28px';
+    btn.style.borderRadius = '50%';
+    btn.style.border = '2px solid var(--line)';
+    btn.style.background = a.color || 'var(--text-dim)';
+    btn.style.cursor = 'pointer';
+    if (a.color === savedAccent || (a.color === '' && savedAccent === '')) {
+      btn.style.outline = '2px solid var(--text)';
+      btn.style.outlineOffset = '2px';
+    }
+    btn.addEventListener('click', () => {
+      if (a.color) {
+        try { localStorage.setItem('accentColor', a.color); } catch {}
+        document.documentElement.style.setProperty('--accent', a.color);
+      } else {
+        try { localStorage.removeItem('accentColor'); } catch {}
+        document.documentElement.style.removeProperty('--accent');
+      }
+      accentRow.querySelectorAll('button').forEach((el: any) => {
+        el.style.outline = 'none';
+      });
+      btn.style.outline = '2px solid var(--text)';
+      btn.style.outlineOffset = '2px';
+    });
+    accentRow.appendChild(btn);
+  }
+  c.appendChild(accentRow);
 
   const akkTitle = document.createElement('div');
   akkTitle.className = 'settings-section-title';
@@ -1499,6 +2318,107 @@ function renderSettings(c: HTMLElement) {
   });
   fontRow.append(fontInput, fontSave);
   c.appendChild(fontRow);
+
+  // Editor font family
+  const effTitle = document.createElement('div');
+  effTitle.className = 'settings-section-title';
+  effTitle.textContent = 'Editor Font Family';
+  c.appendChild(effTitle);
+  const effRow = document.createElement('div');
+  effRow.style.display = 'flex';
+  effRow.style.gap = '8px';
+  const effSelect = document.createElement('select');
+  effSelect.style.flex = '1';
+  effSelect.style.background = 'var(--panel)';
+  effSelect.style.color = 'var(--text)';
+  effSelect.style.border = '1px solid var(--border)';
+  effSelect.style.padding = '4px 6px';
+  const families: { label: string; value: string }[] = [
+    { label: 'Padauk (Burmese)', value: '"Padauk", "Noto Sans Myanmar", sans-serif' },
+    { label: 'JetBrains Mono', value: '"JetBrains Mono", "Padauk", "Noto Sans Myanmar", monospace' },
+    { label: 'Fira Code', value: '"Fira Code", "Padauk", "Noto Sans Myanmar", monospace' },
+    { label: 'Consolas', value: 'Consolas, "Padauk", "Noto Sans Myanmar", monospace' },
+    { label: 'System', value: 'system-ui, "Padauk", "Noto Sans Myanmar", sans-serif' },
+  ];
+  const savedEff = localStorage.getItem('editorFontFamily') || families[0].value;
+  for (const f of families) {
+    const opt = document.createElement('option');
+    opt.value = f.value;
+    opt.textContent = f.label;
+    if (f.value === savedEff) opt.selected = true;
+    effSelect.appendChild(opt);
+  }
+  const effSave = document.createElement('button');
+  effSave.textContent = 'Save';
+  effSave.className = 'tool-btn';
+  effSave.addEventListener('click', () => {
+    try { localStorage.setItem('editorFontFamily', effSelect.value); } catch {}
+    document.documentElement.style.setProperty('--editor-font-family', effSelect.value);
+    effSave.textContent = 'Saved';
+    setTimeout(() => effSave.textContent = 'Save', 1000);
+  });
+  effRow.append(effSelect, effSave);
+  c.appendChild(effRow);
+
+  // Editor line height
+  const elhTitle = document.createElement('div');
+  elhTitle.className = 'settings-section-title';
+  elhTitle.textContent = 'Editor Line Height';
+  c.appendChild(elhTitle);
+  const elhRow = document.createElement('div');
+  elhRow.style.display = 'flex';
+  elhRow.style.gap = '8px';
+  const elhInput = document.createElement('input');
+  elhInput.type = 'number'; elhInput.min = '1'; elhInput.max = '3'; elhInput.step = '0.1';
+  elhInput.value = localStorage.getItem('editorLineHeight') || '1.7';
+  elhInput.style.flex = '1';
+  elhInput.style.background = 'var(--panel)';
+  elhInput.style.color = 'var(--text)';
+  elhInput.style.border = '1px solid var(--border)';
+  elhInput.style.padding = '4px 6px';
+  const elhSave = document.createElement('button');
+  elhSave.textContent = 'Save';
+  elhSave.className = 'tool-btn';
+  elhSave.addEventListener('click', () => {
+    const n = parseFloat(elhInput.value);
+    const v = isNaN(n) ? 1.7 : Math.max(1, Math.min(3, n));
+    try { localStorage.setItem('editorLineHeight', String(v)); } catch {}
+    document.documentElement.style.setProperty('--editor-line-height', String(v));
+    elhSave.textContent = 'Saved';
+    setTimeout(() => elhSave.textContent = 'Save', 1000);
+  });
+  elhRow.append(elhInput, elhSave);
+  c.appendChild(elhRow);
+
+  // Editor letter spacing
+  const elsTitle = document.createElement('div');
+  elsTitle.className = 'settings-section-title';
+  elsTitle.textContent = 'Editor Letter Spacing (px)';
+  c.appendChild(elsTitle);
+  const elsRow = document.createElement('div');
+  elsRow.style.display = 'flex';
+  elsRow.style.gap = '8px';
+  const elsInput = document.createElement('input');
+  elsInput.type = 'number'; elsInput.min = '0'; elsInput.max = '5'; elsInput.step = '0.5';
+  elsInput.value = localStorage.getItem('editorLetterSpacing') || '0';
+  elsInput.style.flex = '1';
+  elsInput.style.background = 'var(--panel)';
+  elsInput.style.color = 'var(--text)';
+  elsInput.style.border = '1px solid var(--border)';
+  elsInput.style.padding = '4px 6px';
+  const elsSave = document.createElement('button');
+  elsSave.textContent = 'Save';
+  elsSave.className = 'tool-btn';
+  elsSave.addEventListener('click', () => {
+    const n = parseFloat(elsInput.value);
+    const v = isNaN(n) ? 0 : Math.max(0, Math.min(5, n));
+    try { localStorage.setItem('editorLetterSpacing', String(v)); } catch {}
+    document.documentElement.style.setProperty('--editor-letter-spacing', v + 'px');
+    elsSave.textContent = 'Saved';
+    setTimeout(() => elsSave.textContent = 'Save', 1000);
+  });
+  elsRow.append(elsInput, elsSave);
+  c.appendChild(elsRow);
 
   const termFontTitle = document.createElement('div');
   termFontTitle.className = 'settings-section-title';
@@ -1604,8 +2524,118 @@ function renderSettings(c: HTMLElement) {
   makeCheckbox('Cursor blink', 'cursorBlink');
   makeCheckbox('Smooth scroll', 'smoothScroll');
   makeCheckbox('Show whitespace', 'showWhitespace');
+  makeCheckbox('Indent guides', 'indentGuides');
+  makeCheckbox('Minimap', 'minimap');
+  makeNumber('Minimap width', 'minimapWidth', 40, 200);
+  {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = 'Minimap side';
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const sel = document.createElement('select');
+    sel.style.background = 'var(--panel)';
+    sel.style.color = 'var(--text)';
+    sel.style.border = '1px solid var(--border)';
+    sel.style.padding = '2px 6px';
+    for (const [val, text] of [['right', 'Right'], ['left', 'Left']]) {
+      const opt = document.createElement('option');
+      opt.value = val; opt.textContent = text;
+      if (editorSettings.minimapSide === val) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener('change', () => {
+      editorSettings.minimapSide = sel.value === 'left' ? 'left' : 'right';
+      saveEditorSettings();
+      if (activePath) renderEditor();
+    });
+    row.append(lbl, sel);
+    c.appendChild(row);
+  }
+  makeCheckbox('Code folding', 'codeFolding');
   makeCheckbox('Auto indent', 'autoIndent');
   makeCheckbox('Format on save', 'formatOnSave');
+
+  // Cursor style dropdown
+  {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = 'Cursor style';
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const sel = document.createElement('select');
+    sel.style.background = 'var(--panel)';
+    sel.style.color = 'var(--text)';
+    sel.style.border = '1px solid var(--border)';
+    sel.style.padding = '2px 6px';
+    for (const [val, text] of [['line', 'Line'], ['block', 'Block'], ['underline', 'Underline']]) {
+      const opt = document.createElement('option');
+      opt.value = val; opt.textContent = text;
+      if (editorSettings.cursorStyle === val) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener('change', () => {
+      editorSettings.cursorStyle = sel.value as EditorSettings['cursorStyle'];
+      saveEditorSettings();
+      if (activePath) renderEditor();
+    });
+    row.append(lbl, sel);
+    c.appendChild(row);
+  }
+  makeCheckbox('Smooth caret', 'smoothCaret');
+
+  const makeEditorColor = (label: string, key: 'caretColor' | 'selectionColor', cssVar: string) => {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = label;
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const inp = document.createElement('input');
+    inp.type = 'color';
+    const current = editorSettings[key];
+    if (current) inp.value = current;
+    else {
+      const cs = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
+      inp.value = /^#[0-9a-fA-F]{6}$/.test(cs) ? cs : (cssVar === '--selection' ? '#264f78' : '#ffffff');
+    }
+    inp.style.width = '36px';
+    inp.style.height = '24px';
+    inp.style.padding = '0';
+    inp.style.border = '1px solid var(--border)';
+    inp.style.background = 'transparent';
+    inp.style.cursor = 'pointer';
+    const reset = document.createElement('button');
+    reset.textContent = 'Default';
+    reset.className = 'tool-btn';
+    inp.addEventListener('input', () => {
+      editorSettings[key] = inp.value;
+      saveEditorSettings();
+      applyEditorDesign();
+    });
+    reset.addEventListener('click', () => {
+      editorSettings[key] = '';
+      saveEditorSettings();
+      applyEditorDesign();
+      const cs = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
+      inp.value = /^#[0-9a-fA-F]{6}$/.test(cs) ? cs : (cssVar === '--selection' ? '#264f78' : '#ffffff');
+    });
+    row.append(lbl, inp, reset);
+    c.appendChild(row);
+  };
+  makeEditorColor('Caret color', 'caretColor', '--caret');
+  makeEditorColor('Selection color', 'selectionColor', '--selection');
 
   const termSettingsTitle = document.createElement('div');
   termSettingsTitle.className = 'settings-section-title';
@@ -1704,7 +2734,58 @@ function renderSettings(c: HTMLElement) {
   makeTermCheckbox('Bell', 'bell');
   makeTermNumber('Line height', 'lineHeight', 1, 3, 0.1);
   makeTermNumber('Scrollback (lines)', 'scrollback', 100, 10000, 100);
-  makeTermText('Font family', 'fontFamily');
+  // Terminal font family (dropdown)
+  {
+    const row = document.createElement('div');
+    row.style.display = 'flex';
+    row.style.alignItems = 'center';
+    row.style.gap = '8px';
+    row.style.padding = '4px 0';
+    const lbl = document.createElement('label');
+    lbl.textContent = 'Font family';
+    lbl.style.color = 'var(--text)';
+    lbl.style.flex = '1';
+    const sel = document.createElement('select');
+    sel.style.flex = '1';
+    sel.style.background = 'var(--panel)';
+    sel.style.color = 'var(--text)';
+    sel.style.border = '1px solid var(--border)';
+    sel.style.padding = '4px 6px';
+    const termFamilies = [
+      'Consolas, "Padauk", "Noto Sans Myanmar", monospace',
+      '"Cascadia Mono", "Padauk", "Noto Sans Myanmar", monospace',
+      '"JetBrains Mono", "Padauk", "Noto Sans Myanmar", monospace',
+      '"Fira Code", "Padauk", "Noto Sans Myanmar", monospace',
+      '"Padauk", "Noto Sans Myanmar", sans-serif',
+      'monospace',
+    ];
+    for (const f of termFamilies) {
+      const opt = document.createElement('option');
+      opt.value = f;
+      opt.textContent = f.split(',')[0].replace(/"/g, '');
+      if (f === termSettings.fontFamily) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    if (![...sel.options].some(o => o.selected)) {
+      const opt = document.createElement('option');
+      opt.value = termSettings.fontFamily;
+      opt.textContent = termSettings.fontFamily.split(',')[0].replace(/"/g, '');
+      opt.selected = true;
+      sel.appendChild(opt);
+    }
+    const save = document.createElement('button');
+    save.textContent = 'Save';
+    save.className = 'tool-btn';
+    save.addEventListener('click', () => {
+      termSettings.fontFamily = sel.value;
+      saveTermSettings();
+      applyTermSettings();
+      save.textContent = 'Saved';
+      setTimeout(() => save.textContent = 'Save', 800);
+    });
+    row.append(lbl, sel, save);
+    c.appendChild(row);
+  }
   makeTermCheckbox('Copy on select', 'copyOnSelect');
   makeTermCheckbox('Right-click paste', 'rightClickPaste');
   makeTermText('Default shell', 'shellDefault');
@@ -1762,11 +2843,22 @@ interface EditorSettings {
   showWhitespace: boolean;
   autoIndent: boolean;
   formatOnSave: boolean;
+  indentGuides: boolean;
+  minimap: boolean;
+  minimapWidth: number;
+  minimapSide: 'right' | 'left';
+  codeFolding: boolean;
+  cursorStyle: 'line' | 'block' | 'underline';
+  smoothCaret: boolean;
+  caretColor: string;
+  selectionColor: string;
 }
 const defaultEditorSettings: EditorSettings = {
   tabSize: 2, wordWrap: false, lineNumbers: true, autoSave: false,
   autoCloseBrackets: true, bracketColorization: true, highlightActiveLine: true,
   cursorBlink: true, smoothScroll: true, showWhitespace: false, autoIndent: true, formatOnSave: false,
+  indentGuides: true, minimap: true, minimapWidth: 74, minimapSide: 'right', codeFolding: true,
+  cursorStyle: 'line', smoothCaret: true, caretColor: '', selectionColor: '',
 };
 function loadEditorSettings(): EditorSettings {
   try {
@@ -1779,6 +2871,16 @@ let editorSettings: EditorSettings = loadEditorSettings();
 function saveEditorSettings() {
   try { localStorage.setItem('editorSettings', JSON.stringify(editorSettings)); } catch {}
 }
+function applyEditorDesign() {
+  const root = document.documentElement;
+  try {
+    if (editorSettings.caretColor) root.style.setProperty('--caret', editorSettings.caretColor);
+    else root.style.removeProperty('--caret');
+    if (editorSettings.selectionColor) root.style.setProperty('--selection', editorSettings.selectionColor);
+    else root.style.removeProperty('--selection');
+  } catch {}
+}
+applyEditorDesign();
 interface TermSettings {
   cursorBlink: boolean;
   bell: boolean;

@@ -8,9 +8,9 @@ const parser = {
   startState() { return { inVar: false }; },
   token(stream: any, _state: any) {
     if (stream.eol()) { stream.next(); return null; }
-    if (/^\\s/.test(stream.peek())) { stream.match(/^\\s+/); return null; }
+    if (/^\s/.test(stream.peek())) { stream.match(/^\s+/); return null; }
     // comments
-    if (stream.match(/^rem(\\s|$)/i)) { stream.skipToEnd(); return 'comment'; }
+    if (stream.match(/^rem(\s|$)/i)) { stream.skipToEnd(); return 'comment'; }
     if (stream.match(/^::/)) { stream.skipToEnd(); return 'comment'; }
     const ch = stream.peek();
     if (ch === '"') {

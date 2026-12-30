@@ -27,7 +27,7 @@ const parser = {
       return 'string';
     }
     if (stream.eol()) { stream.next(); return null; }
-    if (/^\\s/.test(stream.peek())) { stream.match(/^\\s+/); return null; }
+    if (/^\s/.test(stream.peek())) { stream.match(/^\s+/); return null; }
     if (stream.match(/\/\//)) { stream.skipToEnd(); return 'comment'; }
     if (stream.match(/#/)) { stream.skipToEnd(); return 'comment'; }
     if (stream.match(/\/\*/)) { state.inBlockComment = true; return 'comment'; }

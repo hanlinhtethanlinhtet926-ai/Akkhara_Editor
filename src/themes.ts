@@ -24,4 +24,17 @@ export function applyTheme(id: string) {
   const theme = isThemeId(id) ? id : 'dark';
   document.documentElement.setAttribute('data-theme', theme);
   try { localStorage.setItem('theme', theme); } catch {}
+  try {
+    const accent = localStorage.getItem('accentColor');
+    if (accent) document.documentElement.style.setProperty('--accent', accent);
+    else document.documentElement.style.removeProperty('--accent');
+    const settingsRaw = localStorage.getItem('editorSettings');
+    if (settingsRaw) {
+      const es = JSON.parse(settingsRaw);
+      if (es.caretColor) document.documentElement.style.setProperty('--caret', es.caretColor);
+      else document.documentElement.style.removeProperty('--caret');
+      if (es.selectionColor) document.documentElement.style.setProperty('--selection', es.selectionColor);
+      else document.documentElement.style.removeProperty('--selection');
+    }
+  } catch {}
 }

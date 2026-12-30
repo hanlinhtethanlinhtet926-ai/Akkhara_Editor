@@ -24,7 +24,7 @@ const parser = {
     }
     if (state.inTag) {
       if (stream.peek() === '>') { stream.next(); state.inTag = false; return 'tagName'; }
-      if (stream.match(/^\\s+/)) return null;
+      if (stream.match(/^\s+/)) return null;
       if (stream.match(/^[A-Za-z-]+/)) return 'attributeName';
       const ch = stream.peek();
       if (ch === '"' || ch === "'") { state.inString = stream.next(); return 'string'; }

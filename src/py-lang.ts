@@ -10,7 +10,7 @@ const parser = {
   startState() { return { inString: null as string | null, triple: false }; },
   token(stream: any, state: any) {
     if (stream.eol()) { state.inString = null; state.triple = false; stream.next(); return null; }
-    if (/^\\s/.test(stream.peek())) { stream.match(/^\\s+/); return null; }
+    if (/^\s/.test(stream.peek())) { stream.match(/^\s+/); return null; }
     if (stream.peek() === '#') { stream.skipToEnd(); return 'comment'; }
     // strings
     const ch = stream.peek();
@@ -29,14 +29,14 @@ const parser = {
       stream.next();
       while (!stream.eol()) {
         const c = stream.next();
-        if (c === '\\\\') { stream.next(); continue; }
+        if (c === '\\') { stream.next(); continue; }
         if (c === state.inString) { state.inString = null; break; }
       }
       return 'string';
     }
     // numbers
     if (/[0-9]/.test(ch)) {
-      stream.match(/^[0-9]*\\.?[0-9]+([eE][+-]?[0-9]+)?/);
+      stream.match(/^[0-9]*\.?[0-9]+([eE][+-]?[0-9]+)?/);
       return 'number';
     }
     // identifiers

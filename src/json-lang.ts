@@ -12,7 +12,7 @@ const parser = {
       return 'string';
     }
     if (stream.eol()) { stream.next(); return null; }
-    if (/^\\s/.test(stream.peek())) { stream.match(/^\\s+/); return null; }
+    if (/^\s/.test(stream.peek())) { stream.match(/^\s+/); return null; }
     const ch = stream.peek();
     if (ch === '"') { state.inString = true; stream.next(); return 'string'; }
     if (/[0-9-]/.test(ch)) {

@@ -4590,23 +4590,41 @@ async function buildFile() {
 
 // ---- Search/Git/Debug/Settings stubs ----
 function renderSearch(c: HTMLElement) {
+  c.className = "search-panel";
+  const box = document.createElement("div");
+  box.className = "search-box";
+  const icon = document.createElement("span");
+  icon.className = "search-box-icon";
+  icon.textContent = "🔍";
   const input = document.createElement("input");
   input.type = "text";
-  input.placeholder = "Search in files";
-  input.style.width = "100%";
-  input.style.boxSizing = "border-box";
+  input.className = "search-input";
+  input.placeholder = "Search in files...";
+  box.append(icon, input);
+  const meta = document.createElement("div");
+  meta.className = "search-meta";
+  meta.textContent = rootPath ? "Type to search." : "Open a folder first.";
   const results = document.createElement("div");
-  results.style.marginTop = "8px";
-  results.style.fontSize = "12px";
-  results.style.overflow = "auto";
-  results.style.maxHeight = "calc(100% - 40px)";
-  c.append(input, results);
+  results.className = "search-results";
+  c.append(box, meta, results);
   let timer: any = null;
   input.addEventListener("input", () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => doSearch(input.value.trim(), results), 300);
+    timer = setTimeout(async () => {
+      const q = input.value.trim();
+      if (!q) {
+        meta.textContent = rootPath ? "Type to search." : "Open a folder first.";
+        results.innerHTML = "";
+        return;
+      }
+      meta.textContent = "Searching...";
+      await doSearch(q, results);
+      const n = results.querySelectorAll(".search-result").length;
+      meta.textContent = n ? n + " result" + (n === 1 ? "" : "s") : "No results.";
+    }, 300);
   });
-  results.textContent = rootPath ? "Type to search." : "Open a folder first.";
+  results.textContent = "";
+  if (!rootPath) meta.textContent = "Open a folder first.";
 }
 
 async function walkFiles(dir: string, out: string[]) {
@@ -4665,22 +4683,32 @@ async function doSearch(q: string, results: HTMLElement) {
     }
   }
   if (matches.length === 0) {
-    results.textContent = "No results.";
+    results.textContent = "";
+    const empty = document.createElement("div");
+    empty.className = "search-empty";
+    empty.textContent = "No results.";
+    results.appendChild(empty);
     return;
   }
   for (const m of matches) {
     const item = document.createElement("div");
     item.className = "search-result";
-    item.style.cursor = "pointer";
-    item.style.padding = "4px 0";
-    item.style.borderBottom = "1px solid var(--border)";
-    item.style.whiteSpace = "nowrap";
-    item.style.overflow = "hidden";
-    item.style.textOverflow = "ellipsis";
     const rel = m.path.startsWith(rootPath)
       ? m.path.slice(rootPath.length).replace(/^[\\/]+/, "")
       : m.path;
-    item.textContent = rel + ":" + m.line + "  " + m.text;
+    const head = document.createElement("div");
+    head.className = "search-result-head";
+    const file = document.createElement("span");
+    file.className = "search-result-file";
+    file.textContent = rel;
+    const line = document.createElement("span");
+    line.className = "search-result-line";
+    line.textContent = ":" + m.line;
+    head.append(file, line);
+    const snippet = document.createElement("div");
+    snippet.className = "search-result-snippet";
+    snippet.textContent = m.text;
+    item.append(head, snippet);
     item.onclick = async () => {
       const name = m.path.split(/[\\\/]/).pop() || "";
       await openFile(m.path, name);

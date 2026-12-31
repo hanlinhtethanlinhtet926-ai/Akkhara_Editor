@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test:diag": "node scripts/test-akkhara-diag.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

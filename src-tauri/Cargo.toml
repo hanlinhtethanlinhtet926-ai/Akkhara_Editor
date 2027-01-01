@@ -7,7 +7,7 @@ edition = "2024"
 
 [lib]
 name = "akkhara_editor_lib"
-crate-type = ["staticlib", "rlib"]
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

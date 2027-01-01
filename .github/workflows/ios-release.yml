@@ -12,6 +12,7 @@ permissions:
 jobs:
   ios:
     runs-on: macos-latest
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -22,17 +23,25 @@ jobs:
         with:
           node-version: 20
 
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios
 
       - name: Install frontend dependencies
         run: npm ci
 
       - name: Initialize iOS project
         if: ${{ !hashFiles('src-tauri/gen/apple/**') }}
-        run: npm run tauri ios init
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri ios init -- --ci
 
       - name: Import signing certificate
         env:
@@ -44,8 +53,9 @@ jobs:
             security create-keychain -p "" build.keychain
             security default-keychain -s build.keychain
             security unlock-keychain -p "" build.keychain
-            security import $RUNNER_TEMP/cert.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security import $RUNNER_TEMP/cert.p12 -k build.keychain -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" build.keychain
+            security list-keychains -d user -s build.keychain
           fi
 
       - name: Install provisioning profile
@@ -59,8 +69,9 @@ jobs:
 
       - name: Build iOS app
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run tauri ios build -- --export-method app-store
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri ios build -- --export-method app-store-connect --ci
 
       - name: Upload iOS artifacts
         uses: actions/upload-artifact@v4

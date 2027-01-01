@@ -1488,11 +1488,11 @@ function collectNames(doc: string) {
   for (const line of doc.split("\n")) {
     const t = line.trim();
     let m = t.match(/^(\S+)\s+(ကို|သည်)(?=\s|$)/);
-    if (m) vars.push(m[1]);
+    if (m) vars.push(m[1].normalize("NFC"));
     m = t.match(/^လုပ်ငန်း\s+(\S+)/);
-    if (m) fns.push(m[1]);
+    if (m) fns.push(m[1].normalize("NFC"));
     m = t.match(/^နည်းလမ်း\s+(\S+)/);
-    if (m) cls.push(m[1]);
+    if (m) cls.push(m[1].normalize("NFC"));
   }
   return { vars, fns, cls };
 }
@@ -1500,16 +1500,17 @@ function collectNames(doc: string) {
 function akkharaCompletion(context: any) {
   const word = context.matchBefore(/[\p{L}\p{N}\p{M}_(]+/u);
   if (!word || word.from === word.to) return null;
-  const typed = word.text;
+  const typed = word.text.normalize("NFC");
   const doc = context.state.doc.toString();
   const { vars, fns, cls } = collectNames(doc);
   const names = [...vars, ...fns, ...cls];
   const opts: any[] = [];
   const seen = new Set<string>();
   const add = (label: string) => {
-    if (label === typed || seen.has(label)) return;
-    seen.add(label);
-    opts.push({ label });
+    const normalized = label.normalize("NFC");
+    if (normalized === typed || seen.has(normalized)) return;
+    seen.add(normalized);
+    opts.push({ label: normalized });
   };
   // ကို first
   if ("ကို".startsWith(typed) && typed !== "ကို") add("ကို");
@@ -2906,7 +2907,7 @@ async function renderEditor() {
       ...searchKeymap,
       ...foldKeymap,
       { key: "Tab", run: acceptCompletion },
-      { key: "Enter", run: smartEnter },
+      { key: "Enter", run: (view: any) => acceptCompletion(view) || smartEnter(view) },
       indentWithTab,
     ]),
     EditorView.updateListener.of((u) => {

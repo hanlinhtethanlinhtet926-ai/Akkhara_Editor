@@ -3537,3 +3537,34 @@ body.resizing #resizer-hp {
     touch-action: manipulation;
   }
 }
+
+/* Birth of Akkhara (1.1.2027): the alphabet appears, then က rises at its centre */
+[data-theme="birthofakkhara"] #editor-host:empty {
+  overflow: hidden;
+  background: radial-gradient(
+    120% 80% at 50% 110%,
+    rgba(231, 120, 60, 0.28),
+    rgba(120, 50, 140, 0.16) 45%,
+    transparent 70%
+  ), var(--panel);
+}
+[data-theme="birthofakkhara"] #editor-host:empty::before {
+  content: "";
+  inset: 20px 20px 96px;
+  background: url("./assets/birth-of-akkhara.svg") center / contain no-repeat;
+}
+[data-theme="birthofakkhara"] #editor-host:empty::after {
+  content: "အက္ခရာ မွေးဖွားရာနေ့ — ၁ ဇန်နဝါရီ ၂၀၂၇\A Open a file to start editing";
+  top: auto;
+  bottom: 18px;
+  padding: 0 12px;
+  white-space: pre-wrap;
+  line-height: 2;
+  color: var(--text-soft);
+}
+[data-theme="birthofakkhara"] .tab.active {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+[data-theme="birthofakkhara"] #status-bar {
+  border-top: 1px solid rgba(247, 201, 72, 0.45);
+}

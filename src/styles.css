@@ -349,6 +349,54 @@
   --tok-unsaved: #ff6f91;
   --icon-filter: none;
 }
+[data-theme="birthofakkhara"] {
+  --bg: #1a0b2e;
+  --panel: #1a0b2e;
+  --period: #1a0b2e;
+  --titlebar: #120822;
+  --chrome: #160a26;
+  --border: #4a2f7a;
+  --line: #3a2260;
+  --text: #f8f2ff;
+  --text-soft: #e8dcff;
+  --text-dim: #c9b8e8;
+  --muted: #9b86c4;
+  --muted-2: #6b5890;
+  --placeholder: #7d6aa8;
+  --hover: #241238;
+  --hover-2: #1e0f30;
+  --active: #2d1845;
+  --btn: #201033;
+  --btn-hover: #3a1f5c;
+  --close-hover: #d63a5c;
+  --input-bg: #120822;
+  --tooltip-bg: #1e1033;
+  --tab-bg: #1a0b2e;
+  --tab-border: #4a2f7a;
+  --tool-bg: #201033;
+  --tool-border: #5a3a8a;
+  --tool-border-hover: #f7c948;
+  --tool-hover: #2d1845;
+  --selection: #4a2f7a;
+  --sel-text: #fff;
+  --tree-selected: #2d1845;
+  --active-line: rgba(247, 201, 72, 0.08);
+  --caret: #f7c948;
+  --term-fg: #f0e8ff;
+  --accent: #f7c948;
+  --tok-comment: #8a7aa8;
+  --tok-string: #7fe3d0;
+  --tok-number: #ffb86b;
+  --tok-namespace: #7fd99a;
+  --tok-property: #f7e59a;
+  --tok-keyword: #ff6f91;
+  --tok-violet: #c39bff;
+  --tok-type: #f7c948;
+  --tok-operator: #ff9f7a;
+  --tok-label: #72c5ff;
+  --tok-unsaved: #ff6f91;
+  --icon-filter: none;
+}
 * {
   box-sizing: border-box;
 }

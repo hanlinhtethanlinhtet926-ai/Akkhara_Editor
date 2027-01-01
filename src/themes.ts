@@ -29,6 +29,16 @@ export const THEMES: ThemeInfo[] = [
     },
   },
   {
+    id: "birthofakkhara",
+    label: "1.1.2027 (JAN) (Birth of Akkhara)",
+    preview: {
+      bg: "#1a0b2e",
+      panel: "#120822",
+      accent: "#f7c948",
+      text: "#f8f2ff",
+    },
+  },
+  {
     id: "dark",
     label: "Dark",
     preview: {

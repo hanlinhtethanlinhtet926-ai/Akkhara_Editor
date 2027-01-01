@@ -2690,7 +2690,7 @@ async function renderEditor() {
   }
   host.innerHTML = "";
   if (!activePath) {
-    host.textContent = "Open a file to edit.";
+    // Left empty so the theme's CSS empty state can show.
     updateStatusBar();
     return;
   }

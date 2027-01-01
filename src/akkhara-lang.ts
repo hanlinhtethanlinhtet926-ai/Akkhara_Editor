@@ -2,9 +2,9 @@ import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/
 import { tags } from '@lezer/highlight';
 
 const violetWords = new Set(['နည်းပညာများ','မဟုတ်လျှင်','ဖြစ်ရင်','မဖြစ်ရင်','ဖြစ်နေရင်','မဖြစ်နေရင်','if','else']);
-const redWords = new Set(['လုပ်ငန်း','နည်းလမ်း','ပြီး','ကို','တစ်ခုစီ','အလုပ်','ပုံသေ','fn']);
+const redWords = new Set(['လုပ်ငန်း','နည်းလမ်း','ပြီး','ကို','တစ်ခုစီ','အလုပ်','နည်း','fn']);
 const orangeWords = new Set(['သည်','အတွက်','သို့','(သို့)','၏','ဖြင့်','ထဲမှ','<Arguments>']);
-const blueWords = new Set(['လုပ်ပါ','လုပ်ရန်','ဖော်ပြပါ','ပြပါ','မေးပါ','ပြောင်းပါ','သုံးပါ']);
+const blueWords = new Set(['လုပ်ပါ','လုပ်ရန်','ဖော်ပြပါ','ပြပါ','မေးပါ','ပြောင်းပါ','သုံးပါ','အရေအတွက်','ခွဲ','ထည့်','ပေါင်းစပ်','ထုတ်','အစားထိုး','ဖယ်','ရှာ','စဉ်','ပါဝင်','ပြောင်းပြန်','ဘေးရှင်း','စုစုပေါင်း','အကြီးစာလုံး','အငယ်ဆုံး','အကြီးဆုံး','အသေးစာလုံး']);
 const typeWords = new Set(['float','int','str','bool']);
 
 function isMyanmar(ch: string) {

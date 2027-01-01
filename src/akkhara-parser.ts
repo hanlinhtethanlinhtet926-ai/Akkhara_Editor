@@ -438,7 +438,8 @@ function checkMyanmarStatement(
   // has no argument.
   const runIdx = lineTokens.findIndex((t) => t.text === "လုပ်ရန်");
   if (runIdx >= 0) {
-    const end = lineTokens[lineTokens.length - 1];
+    const lastNonTerm = [...lineTokens].reverse().find((t) => t.type !== "terminator");
+    const end = lastNonTerm || lineTokens[lineTokens.length - 1];
     const arg = at(runIdx + 1);
     if (arg && arg.text === "ဖြင့်") {
       out.push(problem("E024", line, arg.from, arg.to));
@@ -676,6 +677,212 @@ function at0(lineTokens: Token[], i: number): Token {
   return lineTokens[i];
 }
 
+// Names that read as values (not builtins, keywords, libraries, or actions).
+const NOT_A_VARIABLE = new Set<string>([
+  "print", "println", "true", "false", "null", "none", "nil", "self", "this",
+  "if", "else", "while", "for", "return", "fn", "function", "class", "switch",
+  "case", "default", "break", "continue", "try", "catch", "finally", "use",
+  "as", "let", "var", "const", "def", "import", "from", "in", "and", "or",
+  "not", "new", "int", "float", "str", "bool", "pin", "math", "json",
+  "string", "http", "request", "random", "time", "os", "file", "sys",
+]);
+const MYANMAR_KEYWORDS = new Set<string>([
+  "ကို", "သည်", "၏", "ဖြစ်", "ဖြစ်ရင်", "ဖြစ်လျှင်", "ဖြစ်နေစဉ်", "ဖြစ်နေရင်",
+  "မဖြစ်ရင်", "မဖြစ်နေရင်", "မဟုတ်လျှင်", "နောက်ဆုံးတွင်", "ပြီး", "အကယ်၍",
+  "အခြေအနေ", "အလုပ်", "ပုံသေ", "လုပ်ငန်း", "နည်းလမ်း", "စမ်းရန်", "ဖမ်းပါ", "အသစ်",
+  "အတွက်", "ဖြင့်", "လုပ်ပါ", "လုပ်ရန်", "အဖြစ်", "သုံးပါ", "ဖော်ပြပါ", "ပြပါ",
+  "မေးပါ", "ပြောင်းပါ", "ရွေးရန်", "ဖြစ်၏", "ဖြစ်သည်", "ဖြစ်ပါ", "က",
+]);
+
+// E035: underline a name that is read before it is defined.
+// Best-effort scope: file level, function params, Myanmar function params,
+// and for-loop names. Variables may be defined on a later line.
+function checkUndefinedVariables(
+  lines: Token[][],
+  out: AkkharaLiveProblem[],
+): void {
+  if (out.some((p) => p.code === "E003")) return;
+  const declared = new Set<string>();
+  const skipNames = new Set<string>();
+  for (const lineTokens of lines) {
+    // typed declaration: "x :int = 1;" / "pin x :int = 1;"
+    for (let i = 0; i < lineTokens.length; i++) {
+      const t = lineTokens[i];
+      const prev = lineTokens[i - 1];
+      const next = lineTokens[i + 1];
+      if (next && next.text === ":" && t.type === "identifier" && prev?.text !== ".") {
+        declared.add(t.text);
+      }
+    }
+    // assignment: "x = 1;" / "x += 1;"
+    for (let i = 0; i < lineTokens.length; i++) {
+      const t = lineTokens[i];
+      const next = lineTokens[i + 1];
+      const prev = lineTokens[i - 1];
+      if (
+        t.type === "identifier" &&
+        next &&
+        next.type === "operator" &&
+        ["=", "+=", "-=", "*=", "/="].includes(next.text) &&
+        prev?.text !== "." &&
+        (i === 0 ||
+          ["pin", "let", "var", "const", ";", "။", ","].includes(prev.text))
+      ) {
+        declared.add(t.text);
+      }
+    }
+    // English declarations: "let x" / "const x" / "var x" / "fn f(...)"
+    const first = lineTokens[0];
+    // Myanmar assignment call form: "value အတွက် 10, 20 ကို add။"
+    if (
+      first &&
+      first.type === "identifier" &&
+      lineTokens[1]?.text === "အတွက်" &&
+      lineTokens.some((t) => t.text === "ကို")
+    ) {
+      declared.add(first.text);
+    }
+    if (first && ["let", "var", "const"].includes(first.text)) {
+      const name = lineTokens[1];
+      if (name && name.type === "identifier") declared.add(name.text);
+    }
+    if (first && ["fn", "function", "class"].includes(first.text)) {
+      const name = lineTokens[1];
+      if (name && name.type === "identifier") declared.add(name.text);
+    }
+    // English function params: "fn add(a, b) {"
+    if (first && ["fn", "function"].includes(first.text) && lineTokens[1]?.text === "(") {
+      let depth = 0;
+      for (let j = 1; j < lineTokens.length; j++) {
+        const t = lineTokens[j];
+        if (t.text === "(") depth++;
+        else if (t.text === ")") depth--;
+        else if (depth === 1 && t.type === "identifier") {
+          const next = lineTokens[j + 1];
+          if (!next || next.text === "," || next.text === ")" || next.text === ":")
+            declared.add(t.text);
+        }
+      }
+    }
+    // Myanmar function params: "အလုပ် f အတွက် x, y ဖြင့်"
+    if (first && first.text === "အလုပ်") {
+      const name = lineTokens[1];
+      if (name && name.type === "identifier") declared.add(name.text);
+      const open = lineTokens.findIndex((t) => t.text === "(");
+      if (open >= 0) {
+        for (let j = open + 1; j < lineTokens.length; j++) {
+          const t = lineTokens[j];
+          if (t.text === ")") break;
+          if (t.type === "identifier") declared.add(t.text);
+        }
+      }
+      const forIdx = lineTokens.findIndex((t) => t.text === "အတွက်");
+      if (forIdx >= 0) {
+        for (let j = forIdx + 1; j < lineTokens.length; j++) {
+          const t = lineTokens[j];
+          if (t.text === "ဖြင့်" || t.text === "သည်") break;
+          if (t.type === "identifier") declared.add(t.text);
+        }
+      }
+    }
+    // Class body: "ပုံသေ Point သည်" — the name is not a variable.
+    if (first && first.text === "ပုံသေ") {
+      const name = lineTokens[1];
+      if (name && name.type === "identifier") declared.add(name.text);
+    }
+    // Myanmar class methods: "လုပ်ငန်း new(a, b) သည်"
+    if (first && (first.text === "လုပ်ငန်း" || first.text === "နည်းလမ်း")) {
+      const name = lineTokens[1];
+      if (name && name.type === "identifier") declared.add(name.text);
+      const open = lineTokens.findIndex((t) => t.text === "(");
+      if (open >= 0) {
+        for (let j = open + 1; j < lineTokens.length; j++) {
+          const t = lineTokens[j];
+          if (t.text === ")") break;
+          if (t.type === "identifier") declared.add(t.text);
+        }
+      }
+    }
+    // A condition block header reads variables: "အကယ်၍ (x > 0) ဖြစ်လျှင်".
+    if (
+      first &&
+      (first.text === "အကယ်၍" || first.text === "အခြေအနေ" || first.text === "if" || first.text === "while")
+    ) {
+      for (const t of lineTokens) {
+        if (t.type === "identifier") declared.add(t.text);
+      }
+    }
+    // Library import lines are not variable declarations: "use math;".
+    if (first && ["use", "import"].includes(first.text)) {
+      for (const t of lineTokens) {
+        if (t.type === "identifier") declared.add(t.text);
+      }
+    }
+    // Names used on any line that already has a syntax problem are skipped
+    // as definitions too, so one bad line does not cascade into E035.
+    if (first && out.some((p) => p.line === first.line)) {
+      for (const t of lineTokens) {
+        if (t.type === "identifier") {
+          declared.add(t.text);
+          skipNames.add(t.line + ":" + t.from);
+        }
+      }
+    }
+    // A function name called on the same line: "foo ကို လုပ်ပါ။", "f အဖြစ် a".
+    const callWord = lineTokens.find((t) => t.text === "လုပ်ပါ" || t.text === "လုပ်ရန်" || t.text === "အဖြစ်" || t.text === "၏");
+    if (callWord) {
+      for (const t of lineTokens) {
+        if (t.type === "identifier") declared.add(t.text);
+      }
+    }
+    // for loops: "for i in ...", "for (let i = 0; ...)"
+    if (first && first.text === "for") {
+      for (const t of lineTokens) {
+        if (t.type === "identifier" && ["i", "j", "k", "n", "x", "item", "key", "val", "value", "index", "idx"].includes(t.text) && lineTokens.some((s) => s.text === "in" || s.text === "of")) {
+          declared.add(t.text);
+        }
+      }
+    }
+  }
+  for (const lineTokens of lines) {
+    const first = lineTokens[0];
+    if (!first) continue;
+    const line = first.line;
+    for (let i = 0; i < lineTokens.length; i++) {
+      const t = lineTokens[i];
+      if (t.type !== "identifier") continue;
+      const prev = lineTokens[i - 1];
+      const next = lineTokens[i + 1];
+      if (prev && (prev.text === "." || prev.text === ":")) continue;
+      if (next && (next.text === ":" || next.text === "(")) continue;
+      // A name right after a header keyword is a name, not a value:
+      // "အကယ်၍ (x > 0) ဖြစ်လျှင်", "အခြေအနေ (x)", "ပုံသေ Point", "foo ကို လုပ်ပါ။",
+      // "a, b ကို သုံးပါ။", "E043 ကို ဖမ်းပါ။".
+      if (prev && (BLOCK_PREFIXES.has(prev.text) || prev.text === "ကို")) continue;
+      // Error code names: "E043 ကို ဖမ်းပါ။".
+      if (/^E\d{3}$/.test(t.text)) continue;
+      // A library import name right after "ကို" was handled above; a name
+      // after "အဖြစ်" is an alias: "f အဖြစ် a, b။".
+      if (prev && prev.text === "အဖြစ်") continue;
+      // Word after a class header keyword: "ပုံသေ Point သည်".
+      if (prev && prev.text === "ပုံသေ") continue;
+      if (NOT_A_VARIABLE.has(t.text) || MYANMAR_KEYWORDS.has(t.text)) continue;
+      if (BUILTINS.has(t.text)) continue;
+      if (TYPE_NAMES.has(t.text)) continue;
+      if (declared.has(t.text)) continue;
+      // Keyword/marker tokens that a line starts with are not values.
+      if (i === 0 && BLOCK_PREFIXES.has(t.text)) continue;
+      // Myanmar action words at the end of a line: "... ကို ဖော်ပြပါ။"
+      if (ACTION_VERBS.has(t.text)) continue;
+      // The word before an action verb is the subject, not a value.
+      if (next && (ACTION_VERBS.has(next.text) || next.text === "ကို")) continue;
+      if (skipNames.has(line + ":" + t.from)) continue;
+      if (lineTokens.some((s) => s.text === "ကို" && s !== t) && lineTokens.some((s) => s.text === "သုံးပါ")) continue;
+      out.push(problem("E035", line, t.from, t.to, t.text));
+    }
+  }
+}
+
 // E028: a class block has no constructor ("လုပ်ငန်း new").
 function checkClassConstructors(
   lines: Token[][],
@@ -909,6 +1116,7 @@ export function parseAkkhara(text: string): AkkharaLiveProblem[] {
   checkBranchOrder(complete, out);
   checkLineContext(complete, out);
   checkClassConstructors(complete, out);
+  checkUndefinedVariables(complete, out);
 
   out.sort(
     (a, b) => a.line - b.line || a.from - b.from || a.code.localeCompare(b.code),

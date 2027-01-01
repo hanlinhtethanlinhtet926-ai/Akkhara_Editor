@@ -519,6 +519,27 @@ const fixtures = [
     text: 'random.choice([]);',
     expected: [],
   },
+  {
+    name: "E035 undefined variable in print",
+    text: "y = 2;\nprint(z);",
+    expected: [{ code: "E035", line: 2, from: 6, to: 7 }],
+  },
+  {
+    name: "E035 message is the Myanmar undefined-variable message",
+    text: "print(nope);",
+    checkMessage:
+      'E035 လိုင်း 1 တွင် "nope" ဆိုသော variable ကို မသတ်မှတ်ရသေးပါ။',
+  },
+  {
+    name: "defined variable is not E035",
+    text: "x = 1;\nprint(x);",
+    expected: [],
+  },
+  {
+    name: "variable defined later is not E035",
+    text: "print(x);\nx = 1;",
+    expected: [],
+  },
 ];
 
 let passed = 0;

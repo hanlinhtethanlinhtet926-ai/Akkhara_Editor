@@ -68,6 +68,8 @@ import {
   insertNewlineAndIndent,
   undo,
   redo,
+  history,
+  historyKeymap,
   selectAll,
   addCursorAbove,
   addCursorBelow,
@@ -168,6 +170,19 @@ const EXT_TO_ICON: Record<string, string> = {
   akk: "akk",
   doc: "doc",
   docx: "doc",
+  png: "image",
+  apng: "image",
+  jpg: "image",
+  jpeg: "image",
+  jfif: "image",
+  gif: "image",
+  webp: "image",
+  bmp: "image",
+  ico: "image",
+  svg: "image",
+  avif: "image",
+  tif: "image",
+  tiff: "image",
 };
 
 function pathSep(p: string) {
@@ -462,7 +477,9 @@ function startDrag(kind: DragKind, e: MouseEvent) {
     dragMax = problemsMaxWidth();
   }
   document.body.style.cursor =
-    kind === "terminal" ? "row-resize" : "col-resize";
+    kind === "terminal"
+      ? "row-resize"
+      : "col-resize";
   document.body.style.userSelect = "none";
   document.body.classList.add("resizing");
   e.preventDefault();
@@ -800,16 +817,7 @@ async function renderExplorer(c: HTMLElement) {
     if (!target || !target.classList.contains("tree-folder")) return;
     const dest = target.dataset.path;
     if (!dest) return;
-    let paths = draggedPaths.length ? draggedPaths : [];
-    if (paths.length === 0) {
-      const t = ev.dataTransfer?.getData("text/plain");
-      if (t) paths = [t];
-    }
-    await movePaths(paths, dest);
-    draggedPaths = [];
-    selectedPaths.clear();
-    await refreshExplorer();
-    renderTabs();
+    await dropPathsIntoFolder(dest, ev.dataTransfer?.getData("text/plain"));
   });
   // Keyboard: arrows select, Enter opens, Left/Right collapse/expand folders.
   tree.addEventListener("keydown", (ev) => {
@@ -959,7 +967,16 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
     chev.textContent = e.isDirectory ? (isExpanded ? "▾" : "▸") : "";
     item.appendChild(chev);
     const iconVal = iconForEntry(e.name, !!e.isDirectory);
-    if (iconVal.startsWith("emoji:")) {
+    // Image icons use currentColor inside an SVG <img>, so they show black.
+    // Put a light color in place of currentColor.
+    if (iconVal.includes("file-image-glass-g")) {
+      const icon = document.createElement("img");
+      icon.src = iconVal.replace(/currentColor/g, "%23e3e3e3");
+      icon.style.width = "16px";
+      icon.style.height = "16px";
+      icon.style.verticalAlign = "middle";
+      item.appendChild(icon);
+    } else if (iconVal.startsWith("emoji:")) {
       const span = document.createElement("span");
       span.className = "tree-icon-emoji";
       span.textContent = iconVal.slice(6);
@@ -1076,14 +1093,7 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
       ev.preventDefault();
       ev.stopPropagation();
       item.classList.remove("drag-over");
-      await movePaths(draggedPaths.length ? draggedPaths : [full], full);
-      draggedPaths = [];
-      selectedPaths.clear();
-      if (rootPath) {
-        const t = document.getElementById("file-tree");
-        if (t) await renderTree(t, rootPath);
-      }
-      renderTabs();
+      await dropPathsIntoFolder(full, ev.dataTransfer?.getData("text/plain"));
     });
     item.addEventListener("dragend", () => {
       draggedPaths = [];
@@ -1245,13 +1255,14 @@ async function openFile(path: string, name: string) {
     try {
       content = await readTextFile(path);
     } catch (e) {
-      alert("Cannot read: " + e);
+      appAlert("Cannot read: " + e);
       return;
     }
   }
   openFiles.set(path, { path, name, content, dirty: false });
   activateTab(path);
   renderTabs();
+  scheduleGitRefresh();
   if (rootPath && path.startsWith(rootPath.replace(/[\\/]+$/, ""))) {
     expandAncestors(path);
     await refreshExplorer();
@@ -1375,8 +1386,9 @@ async function saveFile(p: string) {
     f.content = content;
     f.dirty = false;
     renderTabs();
+    scheduleGitRefresh();
   } catch (e) {
-    alert("Save failed: " + e);
+    appAlert("Save failed: " + e);
   }
 }
 
@@ -1426,7 +1438,7 @@ const keywordList = [
   "ပြီး",
   "တစ်ခုစီ",
   "အလုပ်",
-  "ပုံသေ",
+  "နည်း",
   "နည်းပညာများ",
   "မဟုတ်လျှင်",
   "ဖြစ်ရင်",
@@ -1447,6 +1459,23 @@ const keywordList = [
   "မေးပါ",
   "ပြောင်းပါ",
   "သုံးပါ",
+  "အရေအတွက်",
+  "ခွဲ",
+  "ထည့်",
+  "ပေါင်းစပ်",
+  "ထုတ်",
+  "အစားထိုး",
+  "ဖယ်",
+  "ရှာ",
+  "စဉ်",
+  "ပါဝင်",
+  "ပြောင်းပြန်",
+  "ဘေးရှင်း",
+  "စုစုပေါင်း",
+  "အကြီးစာလုံး",
+  "အငယ်ဆုံး",
+  "အကြီးဆုံး",
+  "အသေးစာလုံး",
   "fn",
   "if",
   "else",
@@ -1733,7 +1762,7 @@ function attachMinimap(wrapper: HTMLElement) {
     const line = Math.min(g.total, Math.max(1, Math.round(y / g.lineH)));
     tip.textContent = "Ln " + line;
     tip.style.display = "block";
-    tip.style.top = Math.max(0, Math.min(rect.height - 18, y + 8)) + "px";
+    tip.style.top = Math.max(0, Math.min(rect.height - 24, y + 8)) + "px";
   });
   const endDrag = (e?: PointerEvent) => {
     if (!dragging) return;
@@ -1920,7 +1949,10 @@ function drawMinimap() {
   } catch {}
 }
 
+let breadcrumbSymbol = "";
+
 function updateBreadcrumb() {
+  breadcrumbSymbol = "";
   const bar = document.getElementById("editor-breadcrumb");
   const el = document.getElementById("breadcrumb-text");
   if (!el) return;
@@ -1955,9 +1987,279 @@ function updateBreadcrumb() {
         break;
       }
     }
-    if (symbol) text += "  ›  " + symbol;
+    if (symbol) {
+      breadcrumbSymbol = symbol;
+      text += "  ›  " + symbol;
+    }
   }
   el.textContent = text;
+}
+
+// Right click on the breadcrumb (nav bar): file actions and path segments.
+function showBreadcrumbMenu(ev: MouseEvent) {
+  const items: { label: string; fn: () => void }[] = [];
+  const p = activePath;
+  const push = (label: string, fn: () => void) => items.push({ label, fn });
+  if (p) {
+    const id = breadcrumbSymbol || "";
+    if (id) {
+      push("Go to " + id, () => {
+        if (!editorView) return;
+        const doc = editorView.state.doc;
+        const re = new RegExp(
+          "^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function|def|fn|func|class|interface|struct|impl|enum|type|const|let|var)\\s+" +
+            id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+            "\\b",
+        );
+        for (let i = 1; i <= doc.lines; i++) {
+          if (re.test(doc.line(i).text)) {
+            jumpToLine(i);
+            return;
+          }
+        }
+      });
+    }
+    push("Copy Path", () => {
+      void navigator.clipboard.writeText(p).catch(() => {});
+    });
+    push("Copy Relative Path", () => {
+      const rel =
+        rootPath && p.startsWith(rootPath.replace(/[\\\\/]+$/, ""))
+          ? p
+              .slice(rootPath.replace(/[\\\\/]+$/, "").length)
+              .replace(/^[\\\\/]+/, "")
+              .replace(/\\\\/g, "/")
+          : p.split(/[\\\\/]/).pop() || p;
+      void navigator.clipboard.writeText(rel).catch(() => {});
+    });
+    push("Copy File Name", () => {
+      void navigator.clipboard
+        .writeText(p.split(/[\\\\/]/).pop() || p)
+        .catch(() => {});
+    });
+    push("Reveal in Explorer", () => {
+      const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+      const parent = idx >= 0 ? p.substring(0, idx) : ".";
+      void openPath(parent || ".").catch((e) => appAlert("Reveal failed: " + e));
+    });
+    push("Open Containing Folder", () => {
+      const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+      const parent = idx >= 0 ? p.substring(0, idx) : ".";
+      void openFolderAt(parent || ".");
+    });
+    if (openFiles.has(p)) {
+      push("Save", () => {
+        void saveFile(p);
+      });
+      push("Close", () => {
+        void closeFile(p);
+      });
+      push("Rename", () => {
+        void renameActiveFromBreadcrumb(p);
+      });
+    }
+    // Path segment jump: each folder segment in the nav bar.
+    push("Copy Folder Path", () => {
+      const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+      const parent = idx >= 0 ? p.substring(0, idx) : p;
+      void navigator.clipboard.writeText(parent).catch(() => {});
+    });
+  } else {
+    push("Open Folder", () => {
+      void openFolder();
+    });
+  }
+  showMenu(ev, items);
+}
+
+async function renameActiveFromBreadcrumb(p: string) {
+  const name = await askInput("New name:", p.split(/[\\\\\\/]/).pop() || "");
+  if (!name) return;
+  const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  const parent = idx >= 0 ? p.substring(0, idx) : ".";
+  const newPath = joinPath(parent, name);
+  if (newPath === p) return;
+  try {
+    await rename(p, newPath);
+  } catch (e) {
+    appAlert("Rename failed: " + e);
+    return;
+  }
+  const f = openFiles.get(p);
+  if (f) {
+    openFiles.delete(p);
+    f.path = newPath;
+    f.name = name;
+    openFiles.set(newPath, f);
+    if (activePath === p) activePath = newPath;
+  }
+  renderTabs();
+  renderEditor();
+  if (rootPath) await refreshExplorer();
+}
+
+{
+  const breadcrumb = document.getElementById("editor-breadcrumb");
+  breadcrumb?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    showBreadcrumbMenu(e as MouseEvent);
+  });
+}
+
+// Right click on toolbar buttons, activity bar, title bar and terminal buttons.
+function attachMenu(el: Element | null, items: { label: string; fn: () => void }[]) {
+  el?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showMenu(e as MouseEvent, items);
+  });
+}
+
+function toolbarMenuItems(): { label: string; fn: () => void }[] {
+  return [
+    { label: "Save File (Ctrl+S)", fn: () => void saveActive() },
+    { label: "Save All Files (Ctrl+K)", fn: () => void saveAllFiles() },
+    { label: "Open Folder", fn: () => void openFolder() },
+    { label: "New Text File (Ctrl+N)", fn: () => void newUntitledFile() },
+    { label: "Toggle Split Editor", fn: () => toggleSplitEditor() },
+    { label: "Toggle Explorer", fn: () => toggleMobileSidebar() },
+  ];
+}
+
+function activityMenuItems(act: string): { label: string; fn: () => void }[] {
+  const items: { label: string; fn: () => void }[] = [];
+  const show = (name: string) => {
+    document
+      .querySelectorAll(".act-btn")
+      .forEach((b) => b.classList.toggle("active", (b as HTMLElement).dataset.act === name));
+    const title = document.getElementById("sidebar-title");
+    if (title) title.textContent = activityTitles[name] || name;
+    renderSidebar(name);
+  };
+  if (act === "terminal") {
+    items.push(
+      { label: "New Terminal", fn: () => {
+        const sess = createTerminalSession();
+        if (!sess) return;
+        switchTerminal(sess);
+        void setTerminalVisible(true).then(() =>
+          restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined),
+        );
+      } },
+      { label: "Clear Terminal", fn: () => {
+        if (!activeTerminal) return;
+        activeTerminal.state.lines = [[]];
+        activeTerminal.state.cursor = { row: 0, col: 0 };
+        termState = activeTerminal.state;
+        renderTerminal();
+      } },
+      { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+    );
+  } else {
+    const id = act || "explorer";
+    items.push({
+      label: "Open " + (activityTitles[id] || id),
+      fn: () => show(id),
+    });
+    if (id !== "explorer")
+      items.push({ label: "Open Explorer", fn: () => show("explorer") });
+    if (id === "explorer")
+      items.push({
+        label: "Refresh Explorer",
+        fn: () => {
+          if (rootPath) void refreshExplorer();
+        },
+      });
+  }
+  for (const key of Object.keys(activityTitles)) {
+    if (key === act) continue;
+    items.push({ label: "Show " + activityTitles[key], fn: () => show(key) });
+  }
+  return items;
+}
+
+function headerMenuItems(): { label: string; fn: () => void }[] {
+  return [
+    { label: "Save File (Ctrl+S)", fn: () => void saveActive() },
+    { label: "Save All Files (Ctrl+K)", fn: () => void saveAllFiles() },
+    { label: "New Text File (Ctrl+N)", fn: () => void newFile() },
+  ];
+}
+
+document.querySelectorAll("#mobile-toolbar .mob-btn, #btn-split, #sidebar-menu").forEach((b) =>
+  attachMenu(b, toolbarMenuItems()),
+);
+document.querySelectorAll(".act-btn").forEach((b) => {
+  const act = (b as HTMLElement).dataset.act || "explorer";
+  attachMenu(b, activityMenuItems(act));
+});
+document.querySelectorAll("#titlebar .menu-btn").forEach((b) => {
+  attachMenu(b, headerMenuItems());
+});
+document.querySelectorAll(".menus").forEach((el) => attachMenu(el, headerMenuItems()));
+attachMenu(document.querySelector(".window-controls"), [
+  { label: "Minimize", fn: () => appWindow?.minimize() },
+  { label: "Maximize", fn: () => appWindow?.toggleMaximize() },
+  { label: "Close", fn: () => appWindow?.close() },
+]);
+document.querySelectorAll(".term-header, .panel-header").forEach((el) =>
+  attachMenu(el, toolbarMenuItems()),
+);
+attachMenu(document.getElementById("term-toggle"), [
+  { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+  { label: "Clear Terminal", fn: () => {
+    if (!activeTerminal) return;
+    activeTerminal.state.lines = [[]];
+    activeTerminal.state.cursor = { row: 0, col: 0 };
+    termState = activeTerminal.state;
+    renderTerminal();
+  } },
+  { label: "Close Terminal", fn: () => {
+    if (activeTerminal) closeTerminalSession(activeTerminal);
+  } },
+]);
+attachMenu(document.getElementById("term-shell"), [
+  { label: "Restart Terminal", fn: () => {
+    if (activeTerminal) {
+      void restartTerminalSession(activeTerminal, rootPath || undefined, selectedShell || undefined);
+    }
+  } },
+  { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+]);
+attachMenu(document.getElementById("term-tabs"), [
+  { label: "New Terminal", fn: () => {
+    const sess = createTerminalSession();
+    if (!sess) return;
+    switchTerminal(sess);
+    void setTerminalVisible(true).then(() =>
+      restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined),
+    );
+  } },
+  { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+]);
+attachMenu(document.getElementById("term-new"), [
+  { label: "New Terminal", fn: () => {
+    const sess = createTerminalSession();
+    if (!sess) return;
+    switchTerminal(sess);
+    void setTerminalVisible(true).then(() =>
+      restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined),
+    );
+  } },
+  { label: "Close Active Terminal", fn: () => {
+    if (activeTerminal) closeTerminalSession(activeTerminal);
+  } },
+]);
+
+async function openFolderAt(dir: string) {
+  try {
+    if (rootPath) await refreshExplorer();
+  } catch {}
+  try {
+    await openPath(dir);
+  } catch (e) {
+    appAlert("Open folder failed: " + e);
+  }
 }
 
 const bracketColorPlugin = ViewPlugin.fromClass(
@@ -2596,7 +2898,9 @@ async function renderEditor() {
     hlExt,
     autocompletion({ override: [akkharaCompletion] }),
     search(),
+    history(),
     keymap.of([
+      ...historyKeymap,
       ...completionKeymap,
       ...closeBracketsKeymap,
       ...searchKeymap,
@@ -2612,6 +2916,7 @@ async function renderEditor() {
       }
       if (u.docChanged) {
         renderProblemsPanel();
+        if (debugPanelEl && debugPanelEl.isConnected) scheduleDebugRefresh();
         const of = openFiles.get(primaryPath);
         if (of) {
           const cur = u.state.doc.toString();
@@ -2686,6 +2991,7 @@ async function renderEditor() {
   });
   updateStatusBar();
   renderProblemsPanel();
+  if (debugPanelEl && debugPanelEl.isConnected) scheduleDebugRefresh();
 }
 
 function languageExtsFor(path: string, name?: string): any[] {
@@ -2856,7 +3162,9 @@ function secondaryExtensions(filePath: string): any[] {
     ...languageExtsFor(filePath, f?.name),
     autocompletion({ override: [akkharaCompletion] }),
     search(),
+    history(),
     keymap.of([
+      ...historyKeymap,
       ...completionKeymap,
       ...closeBracketsKeymap,
       ...searchKeymap,
@@ -3290,7 +3598,7 @@ async function saveActive() {
       void runSaveCheck(target);
     }
   } catch (e) {
-    alert("Save failed: " + e);
+    appAlert("Save failed: " + e);
   }
 }
 
@@ -3614,7 +3922,7 @@ function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
         try {
           await writeTextFile(full, "");
         } catch (e) {
-          alert("New file failed: " + e);
+          appAlert("New file failed: " + e);
           return;
         }
         await refreshExplorer();
@@ -3630,7 +3938,7 @@ function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
         try {
           await mkdir(joinPath(path, name));
         } catch (e) {
-          alert("New folder failed: " + e);
+          appAlert("New folder failed: " + e);
           return;
         }
         await refreshExplorer();
@@ -3661,7 +3969,7 @@ function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
       try {
         await rename(cleanP, newPath);
       } catch (e) {
-        alert("Rename failed: " + e);
+        appAlert("Rename failed: " + e);
         return;
       }
       // remap open files
@@ -3695,7 +4003,7 @@ function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
       try {
         await remove(path, { recursive: true });
       } catch (e) {
-        alert("Delete failed: " + e);
+        appAlert("Delete failed: " + e);
         return;
       }
       removeOpenFilesUnder(path);
@@ -3725,7 +4033,7 @@ function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
       try {
         await openPath(isDir ? path : path.replace(/[\\/][^\\/]*$/, "") || ".");
       } catch (e) {
-        alert("Reveal failed: " + e);
+        appAlert("Reveal failed: " + e);
       }
     },
   });
@@ -3772,7 +4080,7 @@ function showTabContextMenu(ev: MouseEvent, path: string) {
           const parent = idx >= 0 ? path.substring(0, idx) : ".";
           await openPath(parent || ".");
         } catch (e) {
-          alert("Reveal failed: " + e);
+          appAlert("Reveal failed: " + e);
         }
       },
     },
@@ -3800,7 +4108,7 @@ function showTabContextMenu(ev: MouseEvent, path: string) {
         try {
           await rename(cleanP, newPath);
         } catch (e) {
-          alert("Rename failed: " + e);
+          appAlert("Rename failed: " + e);
           return;
         }
         const f = openFiles.get(cleanP);
@@ -3868,7 +4176,7 @@ async function saveUntitledFile(p: string) {
     renderTabs();
     renderEditor();
   } catch (e) {
-    alert("Save failed: " + e);
+    appAlert("Save failed: " + e);
   }
 }
 
@@ -3883,10 +4191,10 @@ async function newWindow() {
     });
     w.once("tauri://error", (e) => {
       console.error(e);
-      alert("New window failed: " + e);
+      appAlert("New window failed: " + e);
     });
   } catch (e) {
-    alert("New window failed: " + e);
+    appAlert("New window failed: " + e);
   }
 }
 
@@ -4221,7 +4529,7 @@ function showHelpMenu(ev: MouseEvent) {
     {
       label: "Welcome",
       fn: () => {
-        alert("Welcome to Akkhara Editor");
+        appAlert("Welcome to Akkhara Editor");
       },
     },
     {
@@ -4235,7 +4543,7 @@ function showHelpMenu(ev: MouseEvent) {
     {
       label: "Keyboard Shortcuts",
       fn: () => {
-        alert("Ctrl+S Save, Ctrl+B Build, F5 Run, Delete Delete files");
+        appAlert("Ctrl+S Save, Ctrl+B Build, F5 Run, Delete Delete files");
       },
     },
     {
@@ -4249,25 +4557,25 @@ function showHelpMenu(ev: MouseEvent) {
     {
       label: "Toggle Developer Tools",
       fn: () => {
-        /* no-op in web view */ alert("Developer tools not available");
+        /* no-op in web view */ appAlert("Developer tools not available");
       },
     },
     {
       label: "Check for Updates",
       fn: () => {
-        alert("You are up to date");
+        appAlert("You are up to date");
       },
     },
     {
       label: "Open Log",
       fn: () => {
-        alert("No log file");
+        appAlert("No log file");
       },
     },
     {
       label: "About",
       fn: () => {
-        alert("Akkhara Editor");
+        appAlert("Akkhara Editor");
       },
     },
   ];
@@ -4275,22 +4583,23 @@ function showHelpMenu(ev: MouseEvent) {
 }
 
 function closeTerminalSession(sess: TermSession) {
-  try {
-    invoke("pty_kill", { id: sess.id });
-  } catch {}
+  // Keep the last terminal open; it closes the panel via its hide button.
+  if (terminals.length <= 1) return;
+  void invoke("pty_kill", { id: sess.id }).catch(() => {});
   sess.running = false;
   sess.container.remove();
   sess.tab.remove();
+  const idx = terminals.indexOf(sess);
   terminals = terminals.filter((t) => t !== sess);
   if (activeTerminal === sess) {
-    if (terminals.length > 0) {
-      switchTerminal(terminals[terminals.length - 1]);
-    } else {
-      activeTerminal = null;
-      termOutput = null;
-      termInput = null;
-      const host = document.getElementById("terminal-host");
-      if (host) host.innerHTML = "";
+    const next = terminals[Math.min(Math.max(idx, 0), terminals.length - 1)];
+    if (next) switchTerminal(next);
+  }
+  for (const t of terminals) {
+    t.tab.classList.toggle("running", t.running);
+    if (t.id.startsWith("Terminal ")) {
+      const label = t.tab.querySelector(".term-tab-label");
+      if (label) label.textContent = t.id;
     }
   }
 }
@@ -4436,19 +4745,33 @@ async function deleteSelected() {
 async function movePaths(paths: string[], destFolder: string) {
   const sep = pathSep(destFolder);
   const dest = destFolder.replace(/[\\/]+$/, "");
-  for (const p of paths) {
+  const moved: { from: string; to: string }[] = [];
+  const failed: string[] = [];
+  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const destN = norm(dest);
+  const relOf = (p: string) => {
+    const n = norm(p);
+    return n === destN || n.startsWith(destN + "/");
+  };
+  for (const p of new Set(paths)) {
     const cleanP = p.replace(/[\\/]+$/, "");
-    if (cleanP === dest || dest.startsWith(cleanP + sep)) continue; // avoid moving into itself/descendant
+    const pN = norm(cleanP);
+    if (!pN) continue;
+    if (pN === destN || destN.startsWith(pN + "/")) continue; // avoid moving into itself/descendant
     const name = cleanP.split(/[\\/]/).pop()!;
     const newPath = dest + sep + name;
-    if (newPath === cleanP) continue;
+    if (norm(newPath) === pN) continue; // already in this folder
+    if (relOf(cleanP)) continue; // source is inside the destination folder
+    if (moved.some((m) => norm(m.to) === norm(newPath))) continue; // duplicate name
     try {
       await rename(cleanP, newPath);
     } catch (e) {
       console.error("Move failed:", e);
+      failed.push(name);
       continue;
     }
-    // remap open files
+    moved.push({ from: cleanP, to: newPath });
+    // remap open files and expanded folders
     const oldPrefix = cleanP + sep;
     const affected = [...openFiles.keys()].filter(
       (k) => k === cleanP || k.startsWith(oldPrefix),
@@ -4462,8 +4785,96 @@ async function movePaths(paths: string[], destFolder: string) {
       f.name = nk.split(/[\\/]/).pop()!;
       openFiles.set(nk, f);
       if (activePath === k) activePath = nk;
+      if (splitPath === k) splitPath = nk;
+    }
+    const oldKey = norm(cleanP);
+    for (const d of [...expandedDirs]) {
+      const dn = norm(d);
+      if (dn === oldKey || dn.startsWith(oldKey + "/")) {
+        expandedDirs.delete(d);
+        expandedDirs.add(newPath + d.slice(cleanP.length));
+      }
     }
   }
+  if (moved.length) {
+    saveExpandedDirs();
+    expandedDirs.add(dest);
+    for (const m of moved) expandAncestors(m.to);
+  }
+  if (failed.length) {
+    appAlert("Could not move: " + failed.join(", "), "Move failed");
+  }
+  return moved.length;
+}
+
+// Handle a drop of selected tree items (or a dragged path) into a folder.
+async function dropPathsIntoFolder(dest: string, plainText?: string | null) {
+  let paths = draggedPaths.length ? [...draggedPaths] : [];
+  draggedPaths = [];
+  if (paths.length === 0 && plainText && rootPath) {
+    const rootN = rootPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const t = plainText.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    if (t.startsWith(rootN + "/") && t !== rootN) paths = [plainText];
+  }
+  document
+    .querySelectorAll(".tree-item.drag-over")
+    .forEach((el) => el.classList.remove("drag-over"));
+  if (paths.length) await movePaths(paths, dest);
+  selectedPaths.clear();
+  await refreshExplorer();
+  renderTabs();
+}
+
+// Styled alert box for the app. It uses a themed modal, not window.alert.
+function appAlert(message: string, title = "Alert"): void {
+  showAppAlert(message, title);
+}
+
+
+function showAppAlert(message: string, title = "Alert") {
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop alert-backdrop";
+  const box = document.createElement("div");
+  box.className = "modal-box alert-box";
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-label", title);
+  const head = document.createElement("div");
+  head.className = "alert-head";
+  const icon = document.createElement("div");
+  icon.className = "alert-icon";
+  icon.textContent = "!";
+  const titleEl = document.createElement("div");
+  titleEl.className = "alert-title";
+  titleEl.textContent = title;
+  head.append(icon, titleEl);
+  const body = document.createElement("div");
+  body.className = "alert-body";
+  body.textContent = message;
+  const actions = document.createElement("div");
+  actions.className = "modal-actions alert-actions";
+  const ok = document.createElement("button");
+  ok.className = "alert-ok";
+  ok.textContent = "OK";
+  actions.appendChild(ok);
+  box.append(head, body, actions);
+  backdrop.appendChild(box);
+  document.body.appendChild(backdrop);
+  ok.focus();
+  const cleanup = () => {
+    document.removeEventListener("keydown", onKey, true);
+    backdrop.remove();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape" || e.key === "Enter") {
+      e.preventDefault();
+      cleanup();
+    }
+  };
+  ok.addEventListener("click", cleanup);
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) cleanup();
+  });
+  document.addEventListener("keydown", onKey, true);
 }
 
 function askInput(message: string, defaultValue = ""): Promise<string | null> {
@@ -4518,7 +4929,7 @@ function askInput(message: string, defaultValue = ""): Promise<string | null> {
 
 async function newFile() {
   if (!rootPath) {
-    alert("Open a folder first.");
+    appAlert("Open a folder first.");
     return;
   }
   const name = await askInput("File name:");
@@ -4527,16 +4938,17 @@ async function newFile() {
   try {
     await writeTextFile(full, "");
   } catch (e) {
-    alert("New file failed: " + e);
+    appAlert("New file failed: " + e);
     return;
   }
+  scheduleGitRefresh();
   await refreshExplorer();
   await openFile(full, name);
 }
 
 async function newFolder() {
   if (!rootPath) {
-    alert("Open a folder first.");
+    appAlert("Open a folder first.");
     return;
   }
   const name = await askInput("Folder name:");
@@ -4544,9 +4956,10 @@ async function newFolder() {
   try {
     await mkdir(joinPath(rootPath!, name));
   } catch (e) {
-    alert("New folder failed: " + e);
+    appAlert("New folder failed: " + e);
     return;
   }
+  scheduleGitRefresh();
   await refreshExplorer();
 }
 
@@ -4569,7 +4982,7 @@ async function runFile() {
       data: cmd + "\r",
     });
   } catch (e) {
-    alert("Run failed: " + e);
+    appAlert("Run failed: " + e);
   }
 }
 
@@ -4584,7 +4997,7 @@ async function buildFile() {
       data: cmd + "\r",
     });
   } catch (e) {
-    alert("Build failed: " + e);
+    appAlert("Build failed: " + e);
   }
 }
 
@@ -4717,51 +5130,645 @@ async function doSearch(q: string, results: HTMLElement) {
     results.appendChild(item);
   }
 }
-function renderGit(c: HTMLElement) {
-  if (!rootPath) {
-    c.textContent = "Open a folder first.";
-    return;
+// ---- Source Control (Git) ----
+interface GitFile {
+  path: string;
+  code: string;
+  staged: boolean;
+  label: string;
+}
+let gitFiles: GitFile[] = [];
+let gitBranch = "";
+let gitRemote = "";
+let gitCommitMsg = "";
+let gitBusy = false;
+function scheduleGitRefresh() {
+  if (gitRefreshTimer !== null) clearTimeout(gitRefreshTimer);
+  gitRefreshTimer = window.setTimeout(() => {
+    gitRefreshTimer = null;
+    void refreshGitPanel();
+  }, 400);
+}
+let gitRefreshTimer: number | null = null;
+
+const GIT_CODES: Record<string, string> = {
+  M: "Modified",
+  A: "Added",
+  D: "Deleted",
+  R: "Renamed",
+  C: "Copied",
+  U: "Conflict",
+  "?": "Untracked",
+  "!": "Ignored",
+  T: "Type changed",
+};
+const GIT_LETTER: Record<string, string> = {
+  M: "M",
+  A: "U",
+  D: "D",
+  R: "R",
+  C: "A",
+  U: "U",
+  "?": "U",
+  T: "M",
+};
+
+async function runGit(args: string[], secret = false): Promise<{ ok: boolean; out: string; err: string }> {
+  try {
+    const cmd = Command.create("git", args);
+    const result = await cmd.execute();
+    const out = (result.stdout || "").replace(/\r/g, "");
+    const err = (result.stderr || "").replace(/\r/g, "");
+    if (result.code !== 0 && result.code !== undefined) {
+      return { ok: false, out, err: err || out };
+    }
+    return { ok: true, out, err };
+  } catch (e) {
+    // Use console for secret commands (auth) so tokens stay out of the UI.
+    if (secret) {
+      console.warn("git failed", args[0]);
+      return { ok: false, out: "", err: "" + e };
+    }
+    return { ok: false, out: "", err: "" + e };
   }
-  const btnRow = document.createElement("div");
-  btnRow.style.display = "flex";
-  btnRow.style.gap = "6px";
-  btnRow.style.marginBottom = "8px";
-  const out = document.createElement("pre");
-  out.style.whiteSpace = "pre-wrap";
-  out.style.fontSize = "12px";
-  out.style.overflow = "auto";
-  out.style.maxHeight = "calc(100% - 40px)";
-  out.textContent = "Loading...";
-  async function runGit(args: string[]) {
-    out.textContent = "Running git " + args.join(" ") + "...";
-    try {
-      const cmd = Command.create("git", args);
-      const result = await cmd.execute();
-      const text =
-        (result.stdout || "") + (result.stderr ? "\n" + result.stderr : "");
-      out.textContent = text.trim() || "(no output)";
-    } catch (e) {
-      out.textContent = "Git error: " + e;
+}
+
+function parseGitStatus(out: string): GitFile[] {
+  const files: GitFile[] = [];
+  for (const line of out.split("\n")) {
+    if (line.length < 4) continue;
+    const x = line[0];
+    const y = line[1];
+    let path = line.slice(3);
+    // Renamed or copied: "old -> new" — show the new path.
+    const arrow = path.indexOf(" -> ");
+    if (arrow >= 0) path = path.slice(arrow + 4);
+    path = path.replace(/^"(.*)"$/, "$1");
+    if (x === " ") {
+      files.push({
+        path,
+        code: y,
+        staged: false,
+        label: GIT_CODES[y] || "Changed",
+      });
+    } else {
+      files.push({
+        path,
+        code: y === " " ? x : y,
+        staged: true,
+        label: GIT_CODES[x] || "Changed",
+      });
     }
   }
-  const mkBtn = (label: string, args: string[]) => {
+  return files;
+}
+
+async function refreshGitPanel() {
+  const c = document.getElementById("sidebar-content");
+  if (!c || !rootPath) return;
+  if (!c.classList.contains("git-panel")) return;
+  await loadGitState();
+  renderGit(c);
+}
+
+async function loadGitState() {
+  const ws = rootPath || ".";
+  const st = await runGit(["-C", ws, "status", "--porcelain=v1", "-b"]);
+  const lines = st.out.split("\n");
+  gitFiles = [];
+  gitBranch = "";
+  if (st.ok && lines.length) {
+    const head = lines[0];
+    const m = head.match(/^##\s+(?:No commits yet on\s+)?([^.\s]+)/);
+    if (m) gitBranch = m[1];
+    gitFiles = parseGitStatus(lines.slice(1).join("\n"));
+  }
+  const br = await runGit(["-C", ws, "remote", "-v"]);
+  const firstRemote = br.out.split("\n").find((l) => l.includes("(fetch)") || l.includes("(push)"));
+  gitRemote = firstRemote ? firstRemote.replace(/\s+\(\w+\)\s*$/, "").replace(/^\S+\s+/, "") : "";
+  if (!gitRemote) {
+    const r = await runGit(["-C", ws, "remote", "get-url", "origin"]);
+    if (r.ok) gitRemote = r.out.trim();
+  }
+}
+
+async function gitAction(args: string[], keepMsg = true) {
+  if (gitBusy) return;
+  gitBusy = true;
+  const ws = rootPath || ".";
+  const r = await runGit(["-C", ws, ...args]);
+  gitBusy = false;
+  if (!r.ok) {
+    if (r.err) appAlert("Git error:\n" + r.err.slice(0, 800));
+    return;
+  }
+  if (!keepMsg) gitCommitMsg = "";
+  await refreshGitPanel();
+}
+
+async function gitCommit() {
+  if (gitBusy || !rootPath) return;
+  if (!gitFiles.some((f) => f.staged)) {
+    appAlert("Stage a file first.");
+    return;
+  }
+  const msg = gitCommitMsg.trim() || (await askInput("Commit message:")) || "";
+  if (!msg.trim()) return;
+  await gitAction(["commit", "-m", msg.trim()], false);
+}
+
+async function gitPush() {
+  if (gitBusy || !rootPath) return;
+  if (!gitRemote) {
+    const url = await askInput("Remote URL (for example https://github.com/user/repo.git):");
+    if (!url || !url.trim()) return;
+    await gitAction(["remote", "add", "origin", url.trim()]);
+    if (!rootPath) return;
+  }
+  const r = await runGit(["-C", rootPath, "push", "-u", "origin", gitBranch || "HEAD"]);
+  if (!r.ok) appAlert("Push failed:\n" + r.err.slice(0, 800));
+  await refreshGitPanel();
+}
+
+async function gitPull() {
+  if (gitBusy || !rootPath) return;
+  await gitAction(["pull", "--ff-only"]);
+}
+
+function renderGit(c: HTMLElement) {
+  c.className = "git-panel";
+  c.innerHTML = "";
+  if (!rootPath) {
+    const empty = document.createElement("div");
+    empty.className = "git-empty";
+    empty.textContent = "Open a folder first.";
+    c.appendChild(empty);
+    return;
+  }
+  // Header: branch, remote, sync button
+  const head = document.createElement("div");
+  head.className = "git-head";
+  const branch = document.createElement("div");
+  branch.className = "git-branch";
+  branch.textContent = gitBranch ? "⎇ " + gitBranch : "Git";
+  const remote = document.createElement("div");
+  remote.className = "git-remote";
+  remote.textContent = gitRemote;
+  remote.title = gitRemote;
+  const sync = document.createElement("button");
+  sync.className = "tool-btn git-sync";
+  sync.title = "Refresh status";
+  sync.textContent = "↻";
+  sync.addEventListener("click", () => refreshGitPanel());
+  head.append(branch, remote, sync);
+  c.appendChild(head);
+
+  const changes = gitFiles;
+  const staged = changes.filter((f) => f.staged);
+  const unstaged = changes.filter((f) => !f.staged);
+
+  if (changes.length === 0) {
+    const clean = document.createElement("div");
+    clean.className = "git-clean";
+    clean.textContent = "✓ No changes";
+    c.appendChild(clean);
+  }
+
+  const section = (title: string, list: GitFile[], stagedList: boolean) => {
+    if (!list.length) return;
+    const sec = document.createElement("div");
+    sec.className = "git-section";
+    const h = document.createElement("div");
+    h.className = "git-section-head";
+    h.textContent = title + " (" + list.length + ")";
+    sec.appendChild(h);
+    for (const f of list) {
+      const row = document.createElement("div");
+      row.className = "git-file";
+      const badge = document.createElement("span");
+      badge.className = "git-badge git-" + (GIT_LETTER[f.code] || "M");
+      badge.textContent = GIT_LETTER[f.code] || "M";
+      badge.title = f.label;
+      const name = document.createElement("span");
+      name.className = "git-file-name";
+      name.textContent = f.path.split(/[\\/]/).pop() || f.path;
+      const dir = document.createElement("span");
+      dir.className = "git-file-dir";
+      const parts = f.path.split(/[\\/]/);
+      dir.textContent = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+      row.append(badge, name, dir);
+      row.title = f.path + " — " + f.label;
+      row.addEventListener("click", async () => {
+        const full = joinPath(rootPath!, f.path);
+        try {
+          await openFile(full, name.textContent || f.path);
+        } catch {}
+      });
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const full = joinPath(rootPath!, f.path);
+        const items = stagedList
+          ? [
+              { label: "Unstage", fn: () => gitAction(["reset", "HEAD", "--", f.path]) },
+              { label: "Discard Changes", fn: () => gitAction(["checkout", "--", f.path]) },
+              { label: "Copy Path", fn: () => navigator.clipboard.writeText(full).catch(() => {}) },
+            ]
+          : [
+              { label: "Stage", fn: () => gitAction(["add", "--", f.path]) },
+              { label: "Discard Changes", fn: () => gitAction(["checkout", "--", f.path]) },
+              { label: "Copy Path", fn: () => navigator.clipboard.writeText(full).catch(() => {}) },
+              { label: "Reveal in Explorer", fn: () => openPath((full.replace(/[\\/][^\\/]*$/, "") || full)).catch(() => {}) },
+            ];
+        showMenu(e as MouseEvent, items);
+      });
+      sec.appendChild(row);
+    }
+    c.appendChild(sec);
+  };
+  section("Staged Changes", staged, true);
+  section("Changes", unstaged, false);
+
+  // Commit box
+  const box = document.createElement("div");
+  box.className = "git-commit-box";
+  const msg = document.createElement("textarea");
+  msg.className = "git-msg";
+  msg.placeholder = "Message (Ctrl+Enter to commit)";
+  msg.value = gitCommitMsg;
+  msg.rows = 2;
+  msg.addEventListener("input", () => {
+    gitCommitMsg = msg.value;
+  });
+  msg.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      gitCommit();
+    }
+  });
+  const commitBtn = document.createElement("button");
+  commitBtn.className = "git-btn git-commit";
+  commitBtn.textContent = "✓ Commit";
+  commitBtn.disabled = !staged.length;
+  commitBtn.addEventListener("click", () => gitCommit());
+  box.append(msg, commitBtn);
+  c.appendChild(box);
+
+  // Bottom actions
+  const actions = document.createElement("div");
+  actions.className = "git-actions";
+  const mk = (label: string, title: string, fn: () => void, cls = "") => {
     const b = document.createElement("button");
+    b.className = "tool-btn " + cls;
     b.textContent = label;
-    b.className = "tool-btn";
-    b.addEventListener("click", () => runGit(args));
+    b.title = title;
+    b.addEventListener("click", fn);
     return b;
   };
-  btnRow.append(
-    mkBtn("Status", ["status", "--short"]),
-    mkBtn("Log", ["log", "--oneline", "-15"]),
-    mkBtn("Branch", ["branch", "--show-current"]),
-    mkBtn("Diff", ["diff", "--stat"]),
+  actions.append(
+    mk("Stage All", "Stage every changed file", () => gitAction(["add", "-A"]), "git-stage-all"),
+    mk("Unstage All", "Unstage every file", () => gitAction(["reset", "HEAD", "--", "."]), "git-unstage-all"),
+    mk("↻", "Refresh", async () => { await loadGitState(); renderGit(c); }),
+    mk("⇣ Pull", "Pull", gitPull),
+    mk("⇡ Push", "Push", gitPush),
+    mk("Log", "Show recent commits", async () => {
+      const r = await runGit(["-C", rootPath || ".", "log", "--oneline", "-20"]);
+      appAlert(r.ok ? r.out.trim() || "(no commits)" : r.err.slice(0, 600) || "No commit history yet.");
+    }),
   );
-  c.append(btnRow, out);
-  runGit(["status", "--short"]);
+  c.appendChild(actions);
+
+  // Recent commits
+  void refreshGitLog(c);
 }
+
+async function refreshGitLog(c: HTMLElement) {
+  if (!rootPath) return;
+  const r = await runGit(["-C", rootPath, "log", "--oneline", "-8"]);
+  const logs = r.out.split("\n").filter((l) => l.trim());
+  const wrap = document.createElement("div");
+  wrap.className = "git-log";
+  if (!logs.length) return;
+  const h = document.createElement("div");
+  h.className = "git-section-head";
+  h.textContent = "Commits";
+  wrap.appendChild(h);
+  for (const l of logs) {
+    const row = document.createElement("div");
+    row.className = "git-log-row";
+    const m = l.match(/^([0-9a-f]+)\s+(.*)$/);
+    const hash = document.createElement("span");
+    hash.className = "git-log-hash";
+    hash.textContent = m ? m[1].slice(0, 7) : "";
+    const text = document.createElement("span");
+    text.className = "git-log-msg";
+    text.textContent = m ? m[2] : l;
+    row.append(hash, text);
+    wrap.appendChild(row);
+  }
+  if (c.isConnected) c.appendChild(wrap);
+}
+// ---- Debug panel ----
+interface DebugWatch {
+  expr: string;
+  value: string;
+  ok: boolean;
+}
+let debugWatches: DebugWatch[] = [];
+let debugRunning = false;
+let debugLastRun = "";
+let debugPanelEl: HTMLElement | null = null;
+let debugTimer: number | null = null;
+
+try {
+  const saved = localStorage.getItem("debugWatches");
+  if (saved) {
+    const list = JSON.parse(saved);
+    if (Array.isArray(list))
+      debugWatches = list.map((e: any) => ({
+        expr: String(e),
+        value: "",
+        ok: true,
+      }));
+  }
+} catch {}
+
+function saveDebugWatches() {
+  try {
+    localStorage.setItem(
+      "debugWatches",
+      JSON.stringify(debugWatches.map((w) => w.expr)),
+    );
+  } catch {}
+}
+
+function problemEntries(): Problem[] {
+  const entries: Problem[] = [];
+  const liveKeys = new Set<string>();
+  if (activePath && /\.akk$/i.test(activePath) && editorView) {
+    for (const lp of checkAkkhara(editorView.state.doc.toString())) {
+      liveKeys.add(lp.code + ":" + lp.line);
+      entries.push({
+        code: lp.code,
+        line: lp.line,
+        text: lp.message,
+        file: activePath,
+      });
+    }
+  }
+  for (const p of problems) {
+    if (
+      (!p.file || sameFile(p.file, activePath || "")) &&
+      liveKeys.has(p.code + ":" + p.line)
+    ) {
+      continue;
+    }
+    entries.push(p);
+  }
+  return entries;
+}
+
+// Simple expression evaluation against the active Akkhara document.
+// Reads assignments (x = 1;) and Myanmar/English declarations (x :int = 1;).
+function evalAkkharaExpr(expr: string, text: string): { ok: boolean; value: string } {
+  const q = expr.trim();
+  if (!q) return { ok: false, value: "" };
+  const defs = new Map<string, string>();
+  const lines = text.split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.replace(/#.*$/, "").trim();
+    let m = line.match(/^\s*(?:let|var|const|pin\s+)?([\p{L}_][\p{L}\p{N}_]*)\s*(?::\s*[\p{L}]+\s*)?=\s*(.+?)\s*[;။]?\s*$/u);
+    if (m) {
+      defs.set(m[1], m[2].trim().replace(/[;။]+$/, ""));
+    }
+  }
+  // Replace names with their values up to 20 rounds.
+  let out = q;
+  for (let round = 0; round < 20; round++) {
+    let changed = false;
+    out = out.replace(/(?<![\p{L}\p{N}_"'])[\p{L}_][\p{L}\p{N}_]*(?![\p{L}\p{N}_"'])/gu, (name) => {
+      if (defs.has(name) && defs.get(name) !== name) {
+        changed = true;
+        return "(" + defs.get(name) + ")";
+      }
+      return name;
+    });
+    if (!changed) break;
+  }
+  // MySQL-style literals are not JavaScript numbers; keep digits and operators.
+  out = out.replace(/။/g, "");
+  const safe = out.replace(/[^0-9a-zA-Z_+\-*/%().,<>!&|\s"':?[\]]/g, "");
+  if (safe !== out) return { ok: false, value: "" };
+  if (!/[0-9]/.test(safe) && !/["']/.test(safe)) return { ok: false, value: "?" };
+  try {
+    // eslint-disable-next-line no-new-func
+    const v = Function("\"use strict\"; return (" + safe + ");")();
+    if (v === undefined) return { ok: false, value: "?" };
+    return { ok: true, value: String(v) };
+  } catch {
+    return { ok: false, value: "?" };
+  }
+}
+
+function evaluateWatches() {
+  const text = editorView ? editorView.state.doc.toString() : "";
+  for (const w of debugWatches) {
+    const r = evalAkkharaExpr(w.expr, text);
+    w.ok = r.ok;
+    w.value = r.value;
+  }
+}
+
+async function runDebug() {
+  if (!activePath) {
+    appAlert("Open a .akk file first.");
+    return;
+  }
+  await saveActive();
+  clearProblems();
+  evaluateWatches();
+  const cmd = quoteExe(akkPath) + " run " + quotePath(activePath);
+  debugLastRun = cmd;
+  try {
+    await invoke("pty_write", {
+      id: activeTerminal?.id || "main",
+      data: cmd + "\r",
+    });
+  } catch (e) {
+    appAlert("Debug run failed: " + e);
+  }
+  scheduleDebugRefresh();
+}
+
+function scheduleDebugRefresh() {
+  if (debugTimer !== null) clearTimeout(debugTimer);
+  debugTimer = window.setTimeout(() => {
+    debugTimer = null;
+    if (debugPanelEl && debugPanelEl.isConnected) {
+      evaluateWatches();
+      renderDebug(debugPanelEl);
+      renderProblemsPanel();
+    }
+  }, 500);
+}
+
 function renderDebug(c: HTMLElement) {
-  c.textContent = "Debug (placeholder)";
+  c.className = "debug-panel";
+  debugPanelEl = c;
+  c.innerHTML = "";
+  const file = activePath
+    ? activePath.split(/[\\/]/).pop() || activePath
+    : "";
+  if (!activePath) {
+    const empty = document.createElement("div");
+    empty.className = "debug-empty";
+    empty.textContent = "Open a .akk file to debug.";
+    c.appendChild(empty);
+    return;
+  }
+  evaluateWatches();
+  const entries = activePath && /\.akk$/i.test(activePath) ? problemEntries() : [];
+  const errCount = entries.filter((p) => p.code.startsWith("E")).length;
+  const warnCount = entries.filter((p) => p.code.startsWith("W")).length;
+
+  // Run row
+  const head = document.createElement("div");
+  head.className = "debug-head";
+  const title = document.createElement("div");
+  title.className = "debug-title";
+  title.textContent = file || "Untitled";
+  title.title = activePath;
+  const runBtn = document.createElement("button");
+  runBtn.className = "tool-btn debug-run";
+  runBtn.textContent = "▶ Debug Run";
+  runBtn.title = "Save and run the file in the terminal";
+  runBtn.disabled = debugRunning;
+  runBtn.addEventListener("click", async () => {
+    debugRunning = true;
+    await runDebug();
+    debugRunning = false;
+  });
+  const stopBtn = document.createElement("button");
+  stopBtn.className = "tool-btn debug-stop";
+  stopBtn.textContent = "■ Stop";
+  stopBtn.title = "Send Ctrl+C to the terminal";
+  stopBtn.addEventListener("click", async () => {
+    try {
+      await invoke("pty_write", {
+        id: activeTerminal?.id || "main",
+        data: "\x03",
+      });
+    } catch {}
+  });
+  head.append(runBtn, stopBtn);
+  c.appendChild(head);
+  c.appendChild(title);
+
+  const status = document.createElement("div");
+  status.className = "debug-status";
+  status.textContent =
+    (errCount ? "✖ " + errCount + " error" + (errCount === 1 ? "" : "s") : "") +
+    (errCount && warnCount ? "  " : "") +
+    (warnCount ? "⚠ " + warnCount + " warning" + (warnCount === 1 ? "" : "s") : "") ||
+    "✓ No problems in this file";
+  status.classList.toggle("ok", !errCount && !warnCount);
+  c.appendChild(status);
+
+  // Problems section
+  const sec = (name: string) => {
+    const el = document.createElement("div");
+    el.className = "debug-section-head";
+    el.textContent = name;
+    c.appendChild(el);
+  };
+  if (entries.length) {
+    sec("Problems (" + entries.length + ")");
+    const list = document.createElement("div");
+    list.className = "debug-issues";
+    for (const p of entries) {
+      const row = document.createElement("div");
+      row.className = "debug-issue " + (p.code.startsWith("W") ? "warn" : "err");
+      const code = document.createElement("span");
+      code.className = "debug-issue-code";
+      code.textContent = p.code;
+      const msg = document.createElement("span");
+      msg.className = "debug-issue-msg";
+      msg.textContent = p.text + (p.line ? "  (line " + p.line + ")" : "");
+      row.append(code, msg);
+      row.title = "Click to jump to line " + p.line;
+      row.addEventListener("click", () => {
+        void openFile(p.file || activePath!, (p.file || activePath!).split(/[\\\/]/).pop() || "");
+        jumpToLine(p.line);
+      });
+      list.appendChild(row);
+    }
+    c.appendChild(list);
+  }
+
+  // Watch section
+  sec("Watch (" + debugWatches.length + ")");
+  const watchBox = document.createElement("div");
+  watchBox.className = "debug-watches";
+  for (let i = 0; i < debugWatches.length; i++) {
+    const w = debugWatches[i];
+    const row = document.createElement("div");
+    row.className = "debug-watch";
+    const x = document.createElement("button");
+    x.className = "debug-watch-del";
+    x.textContent = "✕";
+    x.title = "Remove watch";
+    x.addEventListener("click", () => {
+      debugWatches.splice(i, 1);
+      saveDebugWatches();
+      renderDebug(c);
+    });
+    const expr = document.createElement("span");
+    expr.className = "debug-watch-expr";
+    expr.textContent = w.expr;
+    const val = document.createElement("span");
+    val.className = "debug-watch-val" + (w.ok ? "" : " bad");
+    val.textContent = w.ok ? w.value : "?";
+    val.title = w.ok ? "Value" : "Value is not available yet";
+    row.append(x, expr, val);
+    watchBox.appendChild(row);
+  }
+  if (!debugWatches.length) {
+    const none = document.createElement("div");
+    none.className = "debug-empty";
+    none.textContent = "No watch expressions.";
+    watchBox.appendChild(none);
+  }
+  c.appendChild(watchBox);
+  const form = document.createElement("form");
+  form.className = "debug-add";
+  const input = document.createElement("input");
+  input.className = "debug-add-input";
+  input.placeholder = "Add watch, e.g. x + 1";
+  input.spellcheck = false;
+  const add = document.createElement("button");
+  add.type = "submit";
+  add.className = "tool-btn";
+  add.textContent = "+ Watch";
+  form.append(input, add);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = input.value.trim();
+    if (!v) return;
+    if (!debugWatches.some((w) => w.expr === v)) {
+      debugWatches.push({ expr: v, value: "", ok: true });
+      saveDebugWatches();
+    }
+    input.value = "";
+    renderDebug(c);
+  });
+  c.appendChild(form);
+
+  if (debugLastRun) {
+    const last = document.createElement("div");
+    last.className = "debug-last";
+    last.textContent = "Last run: " + debugLastRun;
+    last.title = debugLastRun;
+    c.appendChild(last);
+  }
 }
 
 function collectProblems(chunk: string, file?: string) {
@@ -6152,13 +7159,54 @@ function createTerminalSession() {
     }
   });
   host.appendChild(container);
+  // Copy selected terminal text on Ctrl/Cmd+C, copy on select if enabled
+  output.addEventListener("copy", (e) => {
+    const sel = window.getSelection()?.toString() || "";
+    if (sel) {
+      e.clipboardData?.setData("text/plain", sel);
+      e.preventDefault();
+    }
+  });
+  output.addEventListener("mouseup", () => {
+    if (!termSettings.copyOnSelect) return;
+    const sel = window.getSelection()?.toString() || "";
+    if (sel) void navigator.clipboard.writeText(sel).catch(() => {});
+  });
+  output.addEventListener("selectstart", (e) => e.stopPropagation());
+  // Right-click: show context menu with Copy, Paste, Clear
   container.addEventListener("contextmenu", async (e) => {
-    if (!termSettings.rightClickPaste) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.tagName === "INPUT") return;
+    const sel = window.getSelection()?.toString() || "";
     e.preventDefault();
-    try {
-      const text = await navigator.clipboard.readText();
-      await invoke("pty_write", { id: sess?.id || "main", data: text });
-    } catch {}
+    showMenu(e as any, [
+      {
+        label: "Copy",
+        fn: () => {
+          if (sel) void navigator.clipboard.writeText(sel).catch(() => {});
+        },
+      },
+      {
+        label: "Paste",
+        fn: async () => {
+          try {
+            const text = await navigator.clipboard.readText();
+            await invoke("pty_write", { id: sess?.id || "main", data: text });
+          } catch {}
+        },
+      },
+      {
+        label: "Clear Terminal",
+        fn: () => {
+          sess.state.lines = [[]];
+          sess.state.cursor = { row: 0, col: 0 };
+          if (activeTerminal === sess) {
+            termState = sess.state;
+            renderTerminal();
+          }
+        },
+      },
+    ]);
   });
   const sess: TermSession = {
     id: "Terminal " + (terminals.length + 1),
@@ -6178,8 +7226,24 @@ function createTerminalSession() {
     tab: document.createElement("button"),
   };
   const tab = sess.tab;
-  tab.className = "tool-btn";
-  tab.textContent = sess.id;
+  tab.className = "term-tab" + (activeTerminal ? "" : " active");
+  tab.setAttribute("role", "tab");
+  tab.title = sess.id;
+  const dot = document.createElement("span");
+  dot.className = "term-dot";
+  const label = document.createElement("span");
+  label.className = "term-tab-label";
+  label.textContent = sess.id;
+  const close = document.createElement("span");
+  close.className = "term-tab-close";
+  close.textContent = "×";
+  close.title = "Close terminal";
+  close.setAttribute("role", "button");
+  close.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeTerminalSession(sess);
+  });
+  tab.append(dot, label, close);
   tab.addEventListener("click", () => switchTerminal(sess));
   const tabBar = document.getElementById("term-tabs");
   if (tabBar) {
@@ -6209,6 +7273,16 @@ function switchTerminal(sess: TermSession) {
   oldTermFg = sess.oldFg;
   sess.container.style.display = "";
   sess.tab.classList.add("active");
+  sess.tab.classList.toggle("running", sess.running);
+  sess.tab.setAttribute("aria-selected", "true");
+  for (const other of terminals) {
+    if (other !== sess) {
+      other.tab.classList.remove("active");
+      other.tab.setAttribute("aria-selected", "false");
+    }
+  }
+  for (const other of terminals)
+    other.tab.classList.toggle("running", other.running);
   renderTerminal();
   try {
     sess.input.focus();
@@ -6269,7 +7343,9 @@ async function initTerminal() {
   // plus button
   const plus = document.createElement("button");
   plus.id = "term-new";
-  plus.className = "tool-btn";
+  plus.className = "term-new";
+  plus.title = "New terminal";
+  plus.setAttribute("aria-label", "New terminal");
   plus.textContent = "+";
   plus.addEventListener("click", async () => {
     const sess = createTerminalSession();

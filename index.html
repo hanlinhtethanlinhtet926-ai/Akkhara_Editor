@@ -4,13 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Akkhara Editor</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/src/assets/App_Icon/akk.svg" />
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
   <div id="app">
     <div id="titlebar">
       <div class="menu-area" data-tauri-drag-region>
+        <img id="app-icon" src="/src/assets/App_Icon/akk.svg" alt="Akkhara Editor" class="app-icon" draggable="false" />
         <nav class="menus">
           <button class="menu-btn" id="file-menu">File</button>
           <button class="menu-btn">Edit</button>
@@ -72,22 +73,24 @@
         <div id="resizer-h"></div>
         <div id="bottom-row">
           <div id="bottom-panel">
-            <div class="panel-header">
-              <span>Terminal</span>
-              <select id="term-shell" title="Shell">
-                <option value="">Default</option>
-                <option value="pwsh">pwsh</option>
-                <option value="powershell">powershell</option>
-                <option value="cmd">cmd</option>
-                <option value="bash">bash</option>
-                <option value="zsh">zsh</option>
-                <option value="fish">fish</option>
-                <option value="sh">sh</option>
-                <option value="custom">Custom...</option>
-              </select>
-              <button id="term-toggle" class="tool-btn">hide</button>
+            <div class="panel-header term-header">
+              <span class="term-title">Terminal</span>
+              <div class="term-tools">
+                <select id="term-shell" title="Shell">
+                  <option value="">Default</option>
+                  <option value="pwsh">pwsh</option>
+                  <option value="powershell">powershell</option>
+                  <option value="cmd">cmd</option>
+                  <option value="bash">bash</option>
+                  <option value="zsh">zsh</option>
+                  <option value="fish">fish</option>
+                  <option value="sh">sh</option>
+                  <option value="custom">Custom...</option>
+                </select>
+                <button id="term-toggle" class="tool-btn">hide</button>
+              </div>
             </div>
-            <div id="term-tabs" style="display:flex;gap:4px;padding:4px 6px;align-items:center;"></div>
+            <div id="term-tabs"></div>
             <div id="terminal-host"></div>
           </div>
           <div id="resizer-hp"></div>

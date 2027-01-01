@@ -6,6 +6,8 @@ export type AkkharaMessageBuilder = (line: number, detail?: string) => string;
 
 const MESSAGES: Record<string, AkkharaMessageBuilder> = {
   E002: (line) => `E002 လိုင်း ${line} တွင် အဆုံးမသတ် '။' မရှိပါ။`,
+  E035: (line, detail) =>
+    `E035 လိုင်း ${line} တွင် "${detail ?? "?"}" ဆိုသော variable ကို မသတ်မှတ်ရသေးပါ။`,
   E003: (line) =>
     `E003 လိုင်း ${line} တွင် string တန်ဖိုးအတွက် ပိတ် '"' မရှိပါ။`,
   E004: (line) =>

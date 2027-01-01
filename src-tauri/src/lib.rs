@@ -1,22 +1,34 @@
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use serde::Serialize;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::collections::HashMap;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use std::sync::Arc;
+use std::sync::Mutex;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+use tauri::{AppHandle, Emitter};
+use tauri::State;
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Serialize)]
 struct PtyOutput { id: String, data: String, generation: u64 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Serialize)]
 struct PtyExit { id: String, generation: u64 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 struct PtySession {
     writer: Box<dyn Write + Send>,
     master: Box<dyn portable_pty::MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 struct PtyHolder { sessions: Mutex<HashMap<String, Arc<Mutex<PtySession>>>>, next_generation: Mutex<u64> }
 
 struct WorkspaceHolder { path: Mutex<Option<String>> }
@@ -31,9 +43,9 @@ fn get_workspace(state: State<WorkspaceHolder>) -> Option<String> {
     state.path.lock().unwrap().clone()
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<WorkspaceHolder>, id: String, rows: u16, cols: u16, cwd: Option<String>, shell: Option<String>) -> Result<u64, String> {
-    // kill existing session with same id first
     {
         let mut sessions = pty_state.sessions.lock().unwrap();
         if let Some(s) = sessions.remove(&id) {
@@ -50,14 +62,12 @@ fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<Worksp
     let pty_system = native_pty_system();
     let pair = pty_system.openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 }).map_err(|e| e.to_string())?;
 
-    // determine cwd
     let effective_cwd = cwd.filter(|s| !s.trim().is_empty())
         .or_else(|| ws_state.path.lock().unwrap().clone())
         .or_else(|| std::env::var("HOME").ok())
         .or_else(|| std::env::var("USERPROFILE").ok())
         .unwrap_or_else(|| ".".to_string());
 
-    // Determine shell candidates
     let candidates: Vec<(String, Vec<String>)> = if let Some(sh) = shell.filter(|s| !s.trim().is_empty()) {
         let args = if sh.to_lowercase().contains("pwsh") || sh.to_lowercase().contains("powershell") {
             vec!["-NoLogo".to_string()]
@@ -117,6 +127,7 @@ fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<Worksp
     Ok(generation)
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 fn pty_write(state: State<PtyHolder>, id: String, data: String) -> Result<(), String> {
     let sessions = state.sessions.lock().unwrap();
@@ -128,6 +139,7 @@ fn pty_write(state: State<PtyHolder>, id: String, data: String) -> Result<(), St
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 fn pty_resize(state: State<PtyHolder>, id: String, rows: u16, cols: u16) -> Result<(), String> {
     let sessions = state.sessions.lock().unwrap();
@@ -138,6 +150,7 @@ fn pty_resize(state: State<PtyHolder>, id: String, rows: u16, cols: u16) -> Resu
     Ok(())
 }
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 fn pty_kill(state: State<PtyHolder>, id: String) -> Result<(), String> {
     let mut sessions = state.sessions.lock().unwrap();
@@ -150,16 +163,29 @@ fn pty_kill(state: State<PtyHolder>, id: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .manage(PtyHolder { sessions: Mutex::new(HashMap::new()), next_generation: Mutex::new(0) })
-        .manage(WorkspaceHolder { path: Mutex::new(None) })
-        .invoke_handler(tauri::generate_handler![set_workspace, get_workspace, pty_spawn, pty_write, pty_resize, pty_kill])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application")
+        .manage(WorkspaceHolder { path: Mutex::new(None) });
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        builder = builder.manage(PtyHolder { sessions: Mutex::new(HashMap::new()), next_generation: Mutex::new(0) });
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        builder = builder.invoke_handler(tauri::generate_handler![set_workspace, get_workspace, pty_spawn, pty_write, pty_resize, pty_kill]);
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        builder = builder.invoke_handler(tauri::generate_handler![set_workspace, get_workspace]);
+    }
+
+    builder.run(tauri::generate_context!()).expect("error while running tauri application");
 }

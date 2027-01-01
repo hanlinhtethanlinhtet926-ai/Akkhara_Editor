@@ -10,7 +10,7 @@
 - Updated Akkhara suggest and highlight word lists.
 - Fixed live syntax checker false positives for terminated call lines and Myanmar function headers with English-style params.
 - Supported `value အတွက် 10, 20 ကို add။` call form.
-- Added GitHub Actions workflows for desktop and Android releases.
+- Added GitHub Actions workflows for desktop, Android, and iOS releases.
 
 ## Fixes
 - Reverted custom cursor styling to standard browser cursors.

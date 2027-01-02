@@ -39,6 +39,9 @@ const MY: Dict = {
 
   // Explorer
   "No folder opened.": "ဖိုလ်ဒါမဖွင့်ထားပါ။",
+  "Welcome to Akkhara Editor": "Akkhara Editor မှ ကြိုဆိုပါသည်",
+  "Recent Folders": "နောက်ဆုံးဖွင့်ခဲ့သော ဖိုလ်ဒါများ",
+  "Open failed": "ဖွင့်၍ မရပါ",
   "Open Folder": "ဖိုလ်ဒါဖွင့်",
   "Filter files…": "ဖိုင်များစစ်ထုတ်…",
   "Open another folder": "အခြားဖိုလ်ဒါဖွင့်",
@@ -56,6 +59,10 @@ const MY: Dict = {
 
   // Search
   "Search in files...": "ဖိုင်များထဲ ရှာဖွေ...",
+  "Search file names and content...": "ဖိုင်အမည်နှင့် အကြောင်းအရာ ရှာဖွေ...",
+  "Search files": "ဖိုင်များရှာဖွေ",
+  "Search command history...": "အမိန့်မှတ်တမ်းကို ရှာဖွေ...",
+  "No matching command": "ကိုက်ညီသော အမိန့်မရှိပါ",
   "Type to search.": "ရှာရန် စာရိုက်ပါ။",
   "Open a folder first.": "အရင်ဆုံး ဖိုလ်ဒါဖွင့်ပါ။",
   "Searching...": "ရှာဖွေနေ...",
@@ -150,6 +157,7 @@ const MY: Dict = {
   "Word wrap": "စာလုံးစီ",
   "Line numbers": "လိုင်းနံပါတ်များ",
   "Auto save": "အလိုအလျောက်သိမ်း",
+  "Auto save delay (ms)": "အလိုအလျောက်သိမ်း စောင့်ချိန် (ms)",
   "Auto close brackets": "ကွင်းများအလိုအလျောက်ပိတ်",
   "Bracket colorization": "ကွင်းအရောင်ခွဲ",
   "Highlight active line": "လက်ရှိလိုင်းကို မီးမောင်း",
@@ -238,6 +246,17 @@ const MY: Dict = {
   "Show recent commits": "နောက်ဆုံးကွန်မစ်များပြ",
   OK: "အိုကေ",
   Saved: "သိမ်းပြီး",
+  Cut: "ဖြတ်",
+  "New name": "အမည်အသစ်",
+  Cancel: "ပယ်ဖျက်",
+  "Don't Save": "မသိမ်းပါ",
+  "Unsaved changes": "မသိမ်းရသေးသော ပြောင်းလဲမှုများ",
+  "has unsaved changes. Save before closing?":
+    "မသိမ်းရသေးသော ပြောင်းလဲမှုများ ရှိသည်။ မပိတ်မီ သိမ်းမလား။",
+  "files have unsaved changes. Save before closing?":
+    "ဖိုင်များတွင် မသိမ်းရသေးသော ပြောင်းလဲမှုများ ရှိသည်။ မပိတ်မီ သိမ်းမလား။",
+  "1 item": "1 ခု",
+  items: "ခု",
 };
 
 let current: AppLanguage = "en";

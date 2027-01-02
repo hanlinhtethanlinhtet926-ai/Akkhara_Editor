@@ -1245,6 +1245,56 @@ button {
   flex-direction: column;
   gap: 2px;
 }
+.term-history-search {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.term-history-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.term-history-label {
+  flex: none;
+  color: var(--accent);
+  font-size: 16px;
+  line-height: 1;
+}
+.term-history-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+  font: inherit;
+  font-size: 12px;
+}
+.term-history-preview {
+  color: var(--text-soft);
+  font-family: var(
+    --term-font-family,
+    "Padauk",
+    "Noto Sans Myanmar",
+    sans-serif
+  );
+  font-size: var(--term-font-size, 15px);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 2px;
+}
+.term-history-preview.empty {
+  color: var(--muted);
+  font-style: italic;
+}
 .term-suggestion {
   display: block;
   width: 100%;
@@ -2012,6 +2062,14 @@ button {
   margin-top: 2px;
   font-family: var(--mono, monospace);
 }
+.search-result-kind {
+  font-size: 10px;
+  color: var(--muted-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 6px;
+  flex: none;
+}
 .search-empty {
   padding: 10px 4px;
   font-size: 12px;
@@ -2368,6 +2426,61 @@ button {
   color: var(--muted);
   font-size: 12px;
 }
+.explorer-empty-title {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.recent-folders-title {
+  margin-top: 10px;
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.recent-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.recent-folder {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  text-align: left;
+  background: var(--tool-bg);
+  color: var(--text);
+  border: 1px solid var(--tool-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.recent-folder:hover {
+  background: var(--tool-hover);
+  border-color: var(--tool-border-hover);
+}
+.recent-folder-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+.recent-folder-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 10.5px;
+}
 .tree-empty {
   padding: 2px 6px 2px 26px;
   font-size: 11px;
@@ -2386,6 +2499,18 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tree-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
 }
 .tool-btn {
   background: var(--tool-bg);
@@ -2425,6 +2550,30 @@ button {
 .tree-item.drag-over {
   outline: 1px dashed var(--accent);
   background: var(--hover);
+}
+.tree-item.cut {
+  opacity: 0.55;
+}
+.tree-item.dragging {
+  opacity: 0.7;
+}
+.explorer-drag-badge {
+  position: fixed;
+  z-index: 10001;
+  pointer-events: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+#file-tree.drop-root {
+  outline: 1px dashed var(--accent);
+  outline-offset: -2px;
+  background: var(--hover);
+  border-radius: 6px;
 }
 .bracket-depth-0 {
   color: #ffd54f !important;

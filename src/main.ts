@@ -596,6 +596,7 @@ async function restoreSavedFolder() {
     try {
       localStorage.removeItem("lastRootPath");
     } catch {}
+    removeRecentFolder(saved);
     rootPath = null;
     try {
       await invoke("set_workspace", { path: null });
@@ -603,10 +604,41 @@ async function restoreSavedFolder() {
     return;
   }
   rootPath = saved;
+  addRecentFolder(saved);
   try {
     await invoke("set_workspace", { path: saved });
   } catch {}
   await startWatchingFolder(saved);
+}
+
+const RECENT_FOLDERS_KEY = "recentFolders";
+
+function loadRecentFolders(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_FOLDERS_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((p: unknown): p is string => typeof p === "string" && p.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentFolders(paths: string[]) {
+  try {
+    localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(paths.slice(0, 10)));
+  } catch {}
+}
+
+function addRecentFolder(path: string) {
+  const clean = path.replace(/[\\/]+$/, "") || path;
+  const next = [clean, ...loadRecentFolders().filter((p) => !sameFile(p, clean))];
+  saveRecentFolders(next);
+}
+
+function removeRecentFolder(path: string) {
+  saveRecentFolders(
+    loadRecentFolders().filter((p) => !sameFile(p, path)),
+  );
 }
 
 export async function stopWatchingFolder() {
@@ -633,6 +665,18 @@ let activePath: string | null = null;
 const selectedPaths = new Set<string>();
 let selectionAnchorPath: string | null = null;
 let draggedPaths: string[] = [];
+let explorerClipboard: { mode: "copy" | "cut"; paths: string[] } | null =
+  null;
+type InlineRenameState = {
+  path: string;
+  isDir: boolean;
+  oldName: string;
+  item: HTMLElement;
+  input: HTMLInputElement;
+  nameEl: HTMLElement;
+  done: boolean;
+};
+let activeRename: InlineRenameState | null = null;
 let editorView: EditorView | null = null;
 let minimapCanvas: HTMLCanvasElement | null = null;
 let minimapObserver: ResizeObserver | null = null;
@@ -745,11 +789,53 @@ function selectTreeItem(el: HTMLElement) {
   el.scrollIntoView({ block: "nearest" });
 }
 
+function clearExplorerDragState() {
+  draggedPaths = [];
+  document.getElementById("explorer-drag-badge")?.remove();
+  document
+    .querySelectorAll(".tree-item.dragging")
+    .forEach((el) => el.classList.remove("dragging"));
+  document
+    .querySelectorAll(".tree-item.drag-over")
+    .forEach((el) => el.classList.remove("drag-over"));
+  document.getElementById("file-tree")?.classList.remove("drop-root");
+}
+
+function showExplorerDragBadge(x: number, y: number) {
+  if (draggedPaths.length === 0) return;
+  let badge = document.getElementById("explorer-drag-badge");
+  if (!badge) {
+    badge = document.createElement("div");
+    badge.id = "explorer-drag-badge";
+    badge.className = "explorer-drag-badge";
+    document.body.appendChild(badge);
+  }
+  badge.textContent =
+    draggedPaths.length === 1
+      ? tr("1 item")
+      : draggedPaths.length + " " + tr("items");
+  const left = Math.max(4, Math.min(window.innerWidth - 100, x + 12));
+  const top = Math.max(4, Math.min(window.innerHeight - 32, y + 12));
+  badge.style.left = left + "px";
+  badge.style.top = top + "px";
+}
+
+window.addEventListener(
+  "dragover",
+  (ev) => {
+    if (draggedPaths.length) showExplorerDragBadge(ev.clientX, ev.clientY);
+  },
+  true,
+);
+
 async function renderExplorer(c: HTMLElement) {
   c.innerHTML = "";
   if (!rootPath) {
     const empty = document.createElement("div");
     empty.className = "explorer-empty";
+    const title = document.createElement("div");
+    title.className = "explorer-empty-title";
+    title.textContent = tr("Welcome to Akkhara Editor");
     const msg = document.createElement("div");
     msg.className = "explorer-empty-text";
     msg.textContent = tr("No folder opened.");
@@ -757,7 +843,32 @@ async function renderExplorer(c: HTMLElement) {
     btn.className = "tool-btn";
     btn.textContent = tr("Open Folder");
     btn.addEventListener("click", openFolder);
-    empty.append(msg, btn);
+    empty.append(title, msg, btn);
+    const recents = loadRecentFolders();
+    if (recents.length) {
+      const heading = document.createElement("div");
+      heading.className = "recent-folders-title";
+      heading.textContent = tr("Recent Folders");
+      empty.appendChild(heading);
+      const list = document.createElement("div");
+      list.className = "recent-folders";
+      for (const p of recents) {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "recent-folder";
+        row.title = p;
+        const name = document.createElement("span");
+        name.className = "recent-folder-name";
+        name.textContent = p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+        const pathEl = document.createElement("span");
+        pathEl.className = "recent-folder-path";
+        pathEl.textContent = p;
+        row.append(name, pathEl);
+        row.addEventListener("click", () => void openRecentFolder(p));
+        list.appendChild(row);
+      }
+      empty.appendChild(list);
+    }
     c.appendChild(empty);
     return;
   }
@@ -778,6 +889,11 @@ async function renderExplorer(c: HTMLElement) {
     toolbar.appendChild(b);
   };
   addTool(tr("Open"), tr("Open another folder"), openFolder);
+  addTool("⌕", tr("Search files"), () => {
+    (
+      document.querySelector('.act-btn[data-act="search"]') as HTMLElement | null
+    )?.click();
+  });
   addTool(tr("+ File"), tr("New file in root folder"), newFile);
   addTool(tr("+ Folder"), tr("New folder in root folder"), newFolder);
   addTool("↻", tr("Refresh explorer"), () => void refreshExplorer());
@@ -840,6 +956,48 @@ async function renderExplorer(c: HTMLElement) {
   });
   // Keyboard: arrows select, Enter opens, Left/Right collapse/expand folders.
   tree.addEventListener("keydown", (ev) => {
+    if (ev.key === "F2") {
+      const anchor =
+        selectionAnchorPath && selectedPaths.has(selectionAnchorPath)
+          ? selectionAnchorPath
+          : selectedPaths.size
+            ? [...selectedPaths][selectedPaths.size - 1]
+            : null;
+      if (anchor) {
+        const el = (
+          Array.from(tree.querySelectorAll(".tree-item")) as HTMLElement[]
+        ).find((it) => it.dataset.path === anchor);
+        if (el?.dataset.path) {
+          ev.preventDefault();
+          startInlineRename(
+            el.dataset.path,
+            el.classList.contains("tree-folder"),
+          );
+          return;
+        }
+      }
+    }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey) {
+      const k = ev.key.toLowerCase();
+      if (k === "c" && selectedPaths.size) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void copySelectedPaths();
+        return;
+      }
+      if (k === "x" && selectedPaths.size) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void cutSelectedPaths();
+        return;
+      }
+      if (k === "v" && explorerClipboard) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void pasteExplorerClipboard();
+        return;
+      }
+    }
     const keys = [
       "ArrowDown",
       "ArrowUp",
@@ -910,19 +1068,13 @@ async function renderExplorer(c: HTMLElement) {
   highlightActiveTreeItem();
 }
 
-async function openFolder() {
-  const sel = await openDialog({
-    directory: true,
-    multiple: false,
-    recursive: true,
-  });
-  if (!sel || Array.isArray(sel)) return;
-  const newPath = sel as string;
+async function openFolderPath(newPath: string) {
   const oldPath = rootPath;
   rootPath = newPath;
   try {
     localStorage.setItem("lastRootPath", newPath);
   } catch {}
+  addRecentFolder(newPath);
   try {
     await invoke("set_workspace", { path: newPath });
   } catch {}
@@ -939,7 +1091,34 @@ async function openFolder() {
   }
 }
 
+async function openFolder() {
+  const sel = await openDialog({
+    directory: true,
+    multiple: false,
+    recursive: true,
+  });
+  if (!sel || Array.isArray(sel)) return;
+  await openFolderPath(sel as string);
+}
+
+async function openRecentFolder(path: string) {
+  try {
+    await readDir(path);
+  } catch (e) {
+    appAlert("Folder is not available: " + e, "Open failed");
+    removeRecentFolder(path);
+    const sc = document.getElementById("sidebar-content");
+    const activeAct =
+      (document.querySelector(".act-btn.active") as HTMLElement | null)?.dataset
+        .act || "explorer";
+    if (sc && activeAct === "explorer") await renderExplorer(sc);
+    return;
+  }
+  await openFolderPath(path);
+}
+
 async function renderTree(container: HTMLElement, dir: string, depth = 0) {
+  if (depth === 0 && activeRename) cancelInlineRename();
   container.innerHTML = "";
   let entries: any[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -980,6 +1159,7 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
       (e.isDirectory ? " tree-folder" : "") +
       (isExpanded ? " expanded" : "") +
       (selectedPaths.has(full) ? " selected" : "") +
+      (isCutExplorerPath(full) ? " cut" : "") +
       (activePath === full ? " active" : "");
     item.dataset.path = full;
     item.dataset.name = e.name;
@@ -1017,6 +1197,9 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
     nameSpan.textContent = e.name;
     item.appendChild(nameSpan);
     item.addEventListener("click", async (ev) => {
+      document
+        .getElementById("file-tree")
+        ?.focus({ preventScroll: true });
       const allItems = Array.from(
         document.querySelectorAll(".tree-item"),
       ) as HTMLElement[];
@@ -1090,6 +1273,7 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
     // context menu via right click
     item.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
+      if (!selectedPaths.has(full)) selectTreeItem(item);
       showContextMenu(ev as MouseEvent, full, !!e.isDirectory);
     });
     // drag and drop
@@ -1097,8 +1281,17 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
     item.addEventListener("dragstart", (ev) => {
       draggedPaths =
         selectedPaths.has(full) && selectedPaths.size > 1
-          ? [...selectedPaths]
+          ? topLevelPaths([...selectedPaths])
           : [full];
+      document
+        .querySelectorAll(".tree-item.dragging")
+        .forEach((el) => el.classList.remove("dragging"));
+      document.querySelectorAll(".tree-item").forEach((el) => {
+        const p = (el as HTMLElement).dataset.path;
+        if (p && draggedPaths.some((dp) => sameFile(dp, p)))
+          el.classList.add("dragging");
+      });
+      showExplorerDragBadge(ev.clientX, ev.clientY);
       try {
         ev.dataTransfer?.setData("text/plain", full);
       } catch {}
@@ -1120,12 +1313,7 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
       item.classList.remove("drag-over");
       await dropPathsIntoFolder(full, ev.dataTransfer?.getData("text/plain"));
     });
-    item.addEventListener("dragend", () => {
-      draggedPaths = [];
-      document
-        .querySelectorAll(".tree-item.drag-over")
-        .forEach((el) => el.classList.remove("drag-over"));
-    });
+    item.addEventListener("dragend", () => clearExplorerDragState());
     container.appendChild(item);
     if (e.isDirectory && expandedDirs.has(full)) {
       const ch = document.createElement("div");
@@ -1375,27 +1563,126 @@ function renderTabs() {
   }
 }
 
+type UnsavedAction = "save" | "discard" | "cancel";
+
+function promptUnsavedChanges(
+  label: string,
+  count: number,
+): Promise<UnsavedAction> {
+  return new Promise((resolve) => {
+    const backdrop = document.createElement("div");
+    backdrop.className = "modal-backdrop alert-backdrop";
+    const box = document.createElement("div");
+    box.className = "modal-box alert-box";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    const head = document.createElement("div");
+    head.className = "alert-head";
+    const icon = document.createElement("div");
+    icon.className = "alert-icon";
+    icon.textContent = "!";
+    const titleEl = document.createElement("div");
+    titleEl.className = "alert-title";
+    titleEl.textContent = tr("Unsaved changes");
+    head.append(icon, titleEl);
+    const body = document.createElement("div");
+    body.className = "alert-body";
+    body.textContent =
+      count > 1
+        ? count + " " + tr("files have unsaved changes. Save before closing?")
+        : '"' + label + '" ' + tr("has unsaved changes. Save before closing?");
+    const actions = document.createElement("div");
+    actions.className = "modal-actions alert-actions";
+    let finished = false;
+    let onKey: (e: KeyboardEvent) => void = () => {};
+    const done = (action: UnsavedAction) => {
+      if (finished) return;
+      finished = true;
+      document.removeEventListener("keydown", onKey, true);
+      backdrop.remove();
+      resolve(action);
+    };
+    const mkButton = (
+      text: string,
+      action: UnsavedAction,
+      primary = false,
+    ) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = tr(text);
+      if (primary) b.className = "alert-ok";
+      b.addEventListener("click", () => done(action));
+      return b;
+    };
+    const cancel = mkButton("Cancel", "cancel");
+    const discard = mkButton("Don't Save", "discard");
+    const save = mkButton("Save", "save", true);
+    actions.append(cancel, discard, save);
+    box.append(head, body, actions);
+    backdrop.appendChild(box);
+    document.body.appendChild(backdrop);
+    onKey = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        done("cancel");
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        done("save");
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    save.focus();
+  });
+}
+
+async function confirmDirtyFileForClose(f: OpenFile): Promise<boolean> {
+  if (!f.dirty) return true;
+  const action = await promptUnsavedChanges(f.name, 1);
+  if (action === "cancel") return false;
+  if (action === "discard") return true;
+  return f.path.startsWith("untitled:")
+    ? await saveUntitledFile(f.path)
+    : await saveFile(f.path);
+}
+
+async function confirmCloseDirtyFiles(): Promise<boolean> {
+  const dirty = [...openFiles.values()].filter((f) => f.dirty);
+  if (dirty.length === 0) return true;
+  const action = await promptUnsavedChanges(dirty[0].name, dirty.length);
+  if (action === "cancel") return false;
+  if (action === "discard") return true;
+  for (const f of dirty) {
+    const ok = f.path.startsWith("untitled:")
+      ? await saveUntitledFile(f.path)
+      : await saveFile(f.path);
+    if (!ok) return false;
+  }
+  return true;
+}
+
 async function closeFile(path: string) {
   const f = openFiles.get(path);
-  if (f && f.dirty && !(await confirmDialog("Discard unsaved changes?")))
-    return;
-  openFiles.delete(path);
-  if (activePath === path) {
+  if (!f) return;
+  const ok = await confirmDirtyFileForClose(f);
+  if (!ok) return;
+  const closePath = f.path;
+  openFiles.delete(closePath);
+  if (activePath === closePath || activePath === path) {
     activePath = openFiles.size ? [...openFiles.keys()][0] : null;
   }
   renderTabs();
   renderEditor();
 }
 
-async function saveFile(p: string) {
+async function saveFile(p: string): Promise<boolean> {
   if (p.startsWith("untitled:")) {
-    await saveUntitledFile(p);
-    return;
+    return await saveUntitledFile(p);
   }
   const f = openFiles.get(p);
-  if (!f) return;
+  if (!f) return true;
   // Images are shown read-only; never write text over them.
-  if (isImageFile(f.name) || isImageFile(p)) return;
+  if (isImageFile(f.name) || isImageFile(p)) return true;
   let content =
     p === activePath && editorView
       ? editorView.state.doc.toString()
@@ -1413,8 +1700,10 @@ async function saveFile(p: string) {
     f.dirty = false;
     renderTabs();
     scheduleGitRefresh();
+    return true;
   } catch (e) {
     appAlert("Save failed: " + e);
+    return false;
   }
 }
 
@@ -1422,13 +1711,12 @@ async function closeOthers(keep: string) {
   for (const p of [...openFiles.keys()]) {
     if (p === keep) continue;
     const f = openFiles.get(p);
-    if (
-      f &&
-      f.dirty &&
-      !(await confirmDialog("Discard unsaved changes for " + f.name + "?"))
-    )
-      continue;
-    openFiles.delete(p);
+    if (!f) continue;
+    const ok = await confirmDirtyFileForClose(f);
+    if (!ok) continue;
+    const closePath = f.path;
+    if (closePath === keep) continue;
+    openFiles.delete(closePath);
   }
   if (!openFiles.has(activePath || ""))
     activePath = openFiles.has(keep)
@@ -1443,17 +1731,31 @@ async function closeOthers(keep: string) {
 async function closeAllFiles() {
   for (const p of [...openFiles.keys()]) {
     const f = openFiles.get(p);
-    if (
-      f &&
-      f.dirty &&
-      !(await confirmDialog("Discard unsaved changes for " + f.name + "?"))
-    )
-      continue;
-    openFiles.delete(p);
+    if (!f) continue;
+    const ok = await confirmDirtyFileForClose(f);
+    if (!ok) continue;
+    openFiles.delete(f.path);
   }
   activePath = openFiles.size ? [...openFiles.keys()][0] : null;
   renderTabs();
   renderEditor();
+}
+
+let allowWindowClose = false;
+if (appWindow) {
+  void appWindow
+    .onCloseRequested(async (event) => {
+      if (allowWindowClose) return;
+      if (![...openFiles.values()].some((f) => f.dirty)) return;
+      event.preventDefault();
+      const ok = await confirmCloseDirtyFiles();
+      if (!ok) return;
+      allowWindowClose = true;
+      try {
+        await appWindow?.destroy();
+      } catch {}
+    })
+    .catch(() => {});
 }
 
 const keywordList = [
@@ -3111,6 +3413,7 @@ async function renderEditor() {
             of.dirty = true;
             of.content = cur;
             renderTabs();
+            scheduleAutoSave(primaryPath);
           }
         }
       }
@@ -3369,6 +3672,7 @@ function secondaryExtensions(filePath: string): any[] {
         of.dirty = true;
         of.content = cur;
         renderTabs();
+        scheduleAutoSave(filePath);
       }
     }),
   ];
@@ -3755,19 +4059,18 @@ function formatContent(text: string): string {
     .map((l) => l.replace(/[ \t]+$/, ""))
     .join("\n");
 }
-async function saveActive() {
+async function saveActive(): Promise<boolean> {
   const target =
     splitEnabled && focusedPane === "split" && splitPath
       ? splitPath
       : activePath;
-  if (!target) return;
+  if (!target) return true;
   if (target.startsWith("untitled:")) {
-    await saveUntitledFile(target);
-    return;
+    return await saveUntitledFile(target);
   }
   const f = openFiles.get(target);
-  if (!f) return;
-  if (isImageFile(f.name) || isImageFile(target)) return;
+  if (!f) return true;
+  if (isImageFile(f.name) || isImageFile(target)) return true;
   const view =
     target === activePath
       ? editorView
@@ -3789,8 +4092,10 @@ async function saveActive() {
     if (editorSettings.akkCheckOnSave && /\.akk$/i.test(target)) {
       void runSaveCheck(target);
     }
+    return true;
   } catch (e) {
     appAlert("Save failed: " + e);
+    return false;
   }
 }
 
@@ -4102,6 +4407,33 @@ function showMenu(ev: MouseEvent, items: { label: string; fn: () => void }[]) {
 function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
   // remove existing
   const items: { label: string; fn: () => void }[] = [];
+  const targets = selectedPaths.has(path)
+    ? topLevelPaths([...selectedPaths])
+    : [path.replace(/[\\/]+$/, "")];
+  items.push({
+    label: "Cut",
+    fn: async () => {
+      explorerClipboard = { mode: "cut", paths: targets };
+      await refreshExplorer();
+    },
+  });
+  items.push({
+    label: "Copy",
+    fn: async () => {
+      explorerClipboard = { mode: "copy", paths: targets };
+      await refreshExplorer();
+    },
+  });
+  items.push({
+    label: "Paste",
+    fn: async () => {
+      if (!explorerClipboard) return;
+      const dest = isDir
+        ? path.replace(/[\\/]+$/, "")
+        : explorerParentFolder(path);
+      await pasteExplorerClipboard(dest);
+    },
+  });
   if (isDir) {
     items.push({
       label: "New File",
@@ -4147,46 +4479,7 @@ function showContextMenu(ev: MouseEvent, path: string, isDir: boolean) {
   }
   items.push({
     label: "Rename",
-    fn: async () => {
-      const cleanP = path.replace(/[\\\/]+$/, "");
-      const name = await askInput(
-        "New name:",
-        cleanP.split(/[\\\/]/).pop() || "",
-      );
-      if (!name) return;
-      const idx = Math.max(cleanP.lastIndexOf("/"), cleanP.lastIndexOf("\\"));
-      const parent = cleanP.substring(0, idx);
-      const newPath = joinPath(parent, name);
-      if (newPath === cleanP) return;
-      try {
-        await rename(cleanP, newPath);
-      } catch (e) {
-        appAlert("Rename failed: " + e);
-        return;
-      }
-      // remap open files
-      const sep = pathSep(cleanP);
-      const oldPrefix = cleanP + sep;
-      const affected = [...openFiles.keys()].filter(
-        (k) => k === cleanP || (isDir && k.startsWith(oldPrefix)),
-      );
-      for (const k of affected) {
-        const f = openFiles.get(k)!;
-        const rel = k === cleanP ? "" : k.slice(oldPrefix.length);
-        const nk = rel ? newPath + sep + rel : newPath;
-        openFiles.delete(k);
-        f.path = nk;
-        f.name = nk.split(/[\\\/]/).pop()!;
-        openFiles.set(nk, f);
-        if (activePath === k) activePath = nk;
-      }
-      if (rootPath) {
-        const t = document.getElementById("file-tree");
-        if (t) await renderTree(t, rootPath);
-      }
-      renderTabs();
-      renderEditor();
-    },
+    fn: () => startInlineRename(path, isDir),
   });
   items.push({
     label: "Delete",
@@ -4346,11 +4639,11 @@ async function newUntitledFile() {
   renderEditor();
 }
 
-async function saveUntitledFile(p: string) {
+async function saveUntitledFile(p: string): Promise<boolean> {
   const f = openFiles.get(p);
-  if (!f) return;
+  if (!f) return true;
   const dest = await saveDialog({ defaultPath: f.name });
-  if (!dest) return;
+  if (!dest) return false;
   const content =
     p === activePath && editorView
       ? editorView.state.doc.toString()
@@ -4367,8 +4660,10 @@ async function saveUntitledFile(p: string) {
     if (activePath === p) activePath = dest;
     renderTabs();
     renderEditor();
+    return true;
   } catch (e) {
     appAlert("Save failed: " + e);
+    return false;
   }
 }
 
@@ -4935,6 +5230,305 @@ async function deleteSelected() {
   renderTabs();
 }
 
+function normalizeExplorerPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function topLevelPaths(paths: string[]): string[] {
+  const unique: string[] = [];
+  for (const p of paths) {
+    const clean = p.replace(/[\\/]+$/, "");
+    if (!clean) continue;
+    if (!unique.some((u) => sameFile(u, clean))) unique.push(clean);
+  }
+  return unique.filter((p) => {
+    const pn = normalizeExplorerPath(p);
+    return !unique.some((q) => {
+      const qn = normalizeExplorerPath(q);
+      return pn !== qn && pn.startsWith(qn + "/");
+    });
+  });
+}
+
+function isCutExplorerPath(path: string): boolean {
+  return (
+    explorerClipboard?.mode === "cut" &&
+    explorerClipboard.paths.some((p) => sameFile(p, path))
+  );
+}
+
+function cleanupInlineRename(state: InlineRenameState) {
+  state.input.remove();
+  state.nameEl.style.display = "";
+  state.item.draggable = true;
+}
+
+function cancelInlineRename() {
+  const state = activeRename;
+  if (!state || state.done) return;
+  state.done = true;
+  activeRename = null;
+  cleanupInlineRename(state);
+}
+
+async function commitInlineRename() {
+  const state = activeRename;
+  if (!state || state.done) return;
+  state.done = true;
+  activeRename = null;
+  const newName = state.input.value.trim();
+  cleanupInlineRename(state);
+  if (!newName || newName === state.oldName) return;
+  if (/[\\/]/.test(newName)) {
+    appAlert("Name cannot contain / or \\\.");
+    return;
+  }
+  await renameExplorerPath(state.path, state.isDir, newName);
+}
+
+function startInlineRename(path: string, isDir: boolean) {
+  if (activeRename) cancelInlineRename();
+  const tree = document.getElementById("file-tree");
+  if (!tree) return;
+  const item = (
+    Array.from(tree.querySelectorAll(".tree-item")) as HTMLElement[]
+  ).find((el) => el.dataset.path === path);
+  if (!item) return;
+  const nameEl = item.querySelector(".tree-name") as HTMLElement | null;
+  if (!nameEl) return;
+  const oldName = item.dataset.name || nameEl.textContent || "";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "tree-rename-input";
+  input.value = oldName;
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", tr("New name"));
+  const stop = (e: Event) => e.stopPropagation();
+  input.addEventListener("click", stop);
+  input.addEventListener("mousedown", stop);
+  input.addEventListener("dblclick", stop);
+  input.addEventListener("contextmenu", stop);
+  nameEl.style.display = "none";
+  nameEl.after(input);
+  item.draggable = false;
+  const state: InlineRenameState = {
+    path,
+    isDir,
+    oldName,
+    item,
+    input,
+    nameEl,
+    done: false,
+  };
+  activeRename = state;
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void commitInlineRename();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancelInlineRename();
+    }
+  });
+  input.addEventListener("blur", () => {
+    if (activeRename === state && !state.done) void commitInlineRename();
+  });
+  input.focus();
+  const dot = oldName.lastIndexOf(".");
+  if (!isDir && dot > 0) input.setSelectionRange(0, dot);
+  else input.select();
+}
+
+async function renameExplorerPath(
+  path: string,
+  isDir: boolean,
+  name: string,
+) {
+  const cleanP = path.replace(/[\\/]+$/, "");
+  const cleanName = name.trim();
+  if (!cleanName) return;
+  if (/[\\/]/.test(cleanName)) {
+    appAlert("Name cannot contain / or \\\.");
+    return;
+  }
+  const idx = Math.max(cleanP.lastIndexOf("/"), cleanP.lastIndexOf("\\"));
+  const parent = cleanP.substring(0, idx);
+  const newPath = joinPath(parent, cleanName);
+  if (sameFile(newPath, cleanP)) return;
+  try {
+    await rename(cleanP, newPath);
+  } catch (e) {
+    appAlert("Rename failed: " + e);
+    return;
+  }
+  // remap open files
+  const sep = pathSep(cleanP);
+  const oldPrefix = cleanP + sep;
+  const affected = [...openFiles.keys()].filter(
+    (k) => k === cleanP || (isDir && k.startsWith(oldPrefix)),
+  );
+  for (const k of affected) {
+    const f = openFiles.get(k)!;
+    const rel = k === cleanP ? "" : k.slice(oldPrefix.length);
+    const nk = rel ? newPath + sep + rel : newPath;
+    openFiles.delete(k);
+    f.path = nk;
+    f.name = nk.split(/[\\/]/).pop()!;
+    openFiles.set(nk, f);
+    if (activePath === k) activePath = nk;
+    if (splitPath === k) splitPath = nk;
+  }
+  // remap expanded folders
+  const oldKey = normalizeExplorerPath(cleanP);
+  for (const d of [...expandedDirs]) {
+    const dn = normalizeExplorerPath(d);
+    if (dn === oldKey || dn.startsWith(oldKey + "/")) {
+      expandedDirs.delete(d);
+      expandedDirs.add(newPath + d.slice(cleanP.length));
+    }
+  }
+  saveExpandedDirs();
+  // remap selected paths and the selection anchor
+  for (const s of [...selectedPaths]) {
+    const sn = normalizeExplorerPath(s);
+    if (sn === oldKey) {
+      selectedPaths.delete(s);
+      selectedPaths.add(newPath);
+    } else if (sn.startsWith(oldKey + "/")) {
+      selectedPaths.delete(s);
+      selectedPaths.add(newPath + s.slice(cleanP.length));
+    }
+  }
+  if (selectionAnchorPath) {
+    const an = normalizeExplorerPath(selectionAnchorPath);
+    if (an === oldKey) selectionAnchorPath = newPath;
+    else if (an.startsWith(oldKey + "/"))
+      selectionAnchorPath = newPath + selectionAnchorPath.slice(cleanP.length);
+  }
+  if (rootPath) {
+    const t = document.getElementById("file-tree");
+    if (t) await renderTree(t, rootPath);
+  }
+  renderTabs();
+  renderEditor();
+}
+
+function explorerParentFolder(path: string): string {
+  const clean = path.replace(/[\\/]+$/, "");
+  const root = rootPath ? rootPath.replace(/[\\/]+$/, "") : "";
+  const parent = clean.replace(/[\\/][^\\/]*$/, "");
+  return parent && !sameFile(parent, root) ? parent : root;
+}
+
+function explorerPasteFolder(): string | null {
+  if (!rootPath) return null;
+  const root = rootPath.replace(/[\\/]+$/, "");
+  const anchor =
+    selectionAnchorPath && selectedPaths.has(selectionAnchorPath)
+      ? selectionAnchorPath
+      : selectedPaths.size
+        ? [...selectedPaths][selectedPaths.size - 1]
+        : null;
+  if (!anchor) return root;
+  const tree = document.getElementById("file-tree");
+  const items = tree
+    ? (Array.from(tree.querySelectorAll(".tree-item")) as HTMLElement[])
+    : [];
+  const el = items.find((it) => it.dataset.path === anchor);
+  if (el?.classList.contains("tree-folder"))
+    return anchor.replace(/[\\/]+$/, "");
+  return explorerParentFolder(anchor);
+}
+
+async function copyPathRecursive(
+  source: string,
+  destFolder: string,
+): Promise<string> {
+  const clean = source.replace(/[\\/]+$/, "");
+  const name = clean.split(/[\\/]/).pop() || clean;
+  const target = await freePath(destFolder, name);
+  let entries: any[] | null = null;
+  try {
+    entries = await readDir(clean);
+  } catch {
+    entries = null;
+  }
+  if (entries) {
+    await mkdir(target);
+    for (const e of entries)
+      await copyPathRecursive(joinPath(clean, e.name), target);
+  } else {
+    const data = await readFile(clean);
+    await writeFile(target, data);
+  }
+  return target;
+}
+
+async function copyPaths(paths: string[], destFolder: string) {
+  const dest = destFolder.replace(/[\\/]+$/, "") || destFolder;
+  const destN = normalizeExplorerPath(dest);
+  const failed: string[] = [];
+  let copied = 0;
+  for (const p of topLevelPaths(paths)) {
+    const clean = p.replace(/[\\/]+$/, "");
+    const name = clean.split(/[\\/]/).pop() || clean;
+    const pN = normalizeExplorerPath(clean);
+    if (destN === pN || destN.startsWith(pN + "/")) continue;
+    try {
+      await copyPathRecursive(clean, dest);
+      copied++;
+    } catch (e) {
+      console.error("Copy failed:", e);
+      failed.push(name);
+    }
+  }
+  if (copied) expandedDirs.add(dest);
+  if (failed.length) {
+    appAlert("Could not copy: " + failed.join(", "), "Copy failed");
+  }
+  return copied;
+}
+
+async function copySelectedPaths() {
+  if (selectedPaths.size === 0) return;
+  explorerClipboard = {
+    mode: "copy",
+    paths: topLevelPaths([...selectedPaths]),
+  };
+  await refreshExplorer();
+}
+
+async function cutSelectedPaths() {
+  if (selectedPaths.size === 0) return;
+  explorerClipboard = {
+    mode: "cut",
+    paths: topLevelPaths([...selectedPaths]),
+  };
+  await refreshExplorer();
+}
+
+async function pasteExplorerClipboard(destFolder?: string) {
+  if (!explorerClipboard || explorerClipboard.paths.length === 0) return;
+  const dest = destFolder || explorerPasteFolder();
+  if (!dest) return;
+  const clip = explorerClipboard;
+  if (clip.mode === "cut") {
+    const moved = await movePaths(clip.paths, dest);
+    if (moved > 0) {
+      explorerClipboard = null;
+      selectedPaths.clear();
+      selectionAnchorPath = null;
+    }
+  } else {
+    await copyPaths(clip.paths, dest);
+  }
+  await refreshExplorer();
+  renderTabs();
+  document.getElementById("file-tree")?.focus({ preventScroll: true });
+}
+
 async function movePaths(paths: string[], destFolder: string) {
   const sep = pathSep(destFolder);
   const dest = destFolder.replace(/[\\/]+$/, "");
@@ -4943,11 +5537,7 @@ async function movePaths(paths: string[], destFolder: string) {
   const norm = (p: string) =>
     p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const destN = norm(dest);
-  const relOf = (p: string) => {
-    const n = norm(p);
-    return n === destN || n.startsWith(destN + "/");
-  };
-  for (const p of new Set(paths)) {
+  for (const p of topLevelPaths(paths)) {
     const cleanP = p.replace(/[\\/]+$/, "");
     const pN = norm(cleanP);
     if (!pN) continue;
@@ -4955,7 +5545,6 @@ async function movePaths(paths: string[], destFolder: string) {
     const name = cleanP.split(/[\\/]/).pop()!;
     const newPath = dest + sep + name;
     if (norm(newPath) === pN) continue; // already in this folder
-    if (relOf(cleanP)) continue; // source is inside the destination folder
     if (moved.some((m) => norm(m.to) === norm(newPath))) continue; // duplicate name
     try {
       await rename(cleanP, newPath);
@@ -5004,7 +5593,7 @@ async function movePaths(paths: string[], destFolder: string) {
 // Handle a drop of selected tree items (or a dragged path) into a folder.
 async function dropPathsIntoFolder(dest: string, plainText?: string | null) {
   let paths = draggedPaths.length ? [...draggedPaths] : [];
-  draggedPaths = [];
+  clearExplorerDragState();
   if (paths.length === 0 && plainText && rootPath) {
     const rootN = rootPath
       .replace(/\\/g, "/")
@@ -5016,6 +5605,7 @@ async function dropPathsIntoFolder(dest: string, plainText?: string | null) {
   document
     .querySelectorAll(".tree-item.drag-over")
     .forEach((el) => el.classList.remove("drag-over"));
+  document.getElementById("file-tree")?.classList.remove("drop-root");
   if (paths.length) await movePaths(paths, dest);
   selectedPaths.clear();
   await refreshExplorer();
@@ -5085,12 +5675,26 @@ sidebar?.addEventListener(
     document
       .querySelectorAll(".tree-item.drag-over")
       .forEach((el) => el.classList.remove("drag-over"));
-    (ev.target as HTMLElement)
-      .closest?.(".tree-folder")
-      ?.classList.add("drag-over");
+    const targetEl = ev.target as HTMLElement;
+    const targetItem = targetEl.closest?.(".tree-item");
+    const targetFolder = targetEl.closest?.(".tree-folder");
+    targetFolder?.classList.add("drag-over");
+    document
+      .getElementById("file-tree")
+      ?.classList.toggle("drop-root", !targetItem);
   },
   true,
 );
+
+sidebar?.addEventListener("dragleave", (ev: DragEvent) => {
+  if (sidebar?.contains(ev.relatedTarget as Node | null)) return;
+  document
+    .getElementById("file-tree")
+    ?.classList.remove("drop-root");
+  document
+    .querySelectorAll(".tree-item.drag-over")
+    .forEach((el) => el.classList.remove("drag-over"));
+});
 
 sidebar?.addEventListener(
   "drop",
@@ -5100,6 +5704,9 @@ sidebar?.addEventListener(
     if (!external && !draggedPaths.length) return;
     ev.preventDefault();
     ev.stopPropagation();
+    document
+      .getElementById("file-tree")
+      ?.classList.remove("drop-root");
     const dest = explorerDropFolder(ev.target as HTMLElement);
     if (!dest) return;
     if (!external) {
@@ -5307,7 +5914,7 @@ function renderSearch(c: HTMLElement) {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "search-input";
-  input.placeholder = tr("Search in files...");
+  input.placeholder = tr("Search file names and content...");
   box.append(icon, input);
   const meta = document.createElement("div");
   meta.className = "search-meta";
@@ -5316,11 +5923,14 @@ function renderSearch(c: HTMLElement) {
   results.className = "search-results";
   c.append(box, meta, results);
   let timer: any = null;
+  let searchSeq = 0;
   input.addEventListener("input", () => {
     if (timer) clearTimeout(timer);
+    const seq = ++searchSeq;
     timer = setTimeout(async () => {
       const q = input.value.trim();
       if (!q) {
+        if (seq !== searchSeq) return;
         meta.textContent = rootPath
           ? tr("Type to search.")
           : tr("Open a folder first.");
@@ -5328,15 +5938,18 @@ function renderSearch(c: HTMLElement) {
         return;
       }
       meta.textContent = tr("Searching...");
-      await doSearch(q, results);
-      const n = results.querySelectorAll(".search-result").length;
-      meta.textContent = n
-        ? n + " " + tr(n === 1 ? "result" : "results")
+      const data = await searchWorkspace(q);
+      if (seq !== searchSeq) return;
+      const total = data.names.length + data.contents.length;
+      meta.textContent = total
+        ? total + " " + tr(total === 1 ? "result" : "results")
         : tr("No results.");
+      renderSearchResults(results, data);
     }, 300);
   });
   results.textContent = "";
   if (!rootPath) meta.textContent = tr("Open a folder first.");
+  input.focus();
 }
 
 async function walkFiles(dir: string, out: string[]) {
@@ -5360,22 +5973,46 @@ async function walkFiles(dir: string, out: string[]) {
   } catch {}
 }
 
-async function doSearch(q: string, results: HTMLElement) {
-  results.innerHTML = "";
-  if (!rootPath) {
-    results.textContent = tr("Open a folder first.");
-    return;
-  }
-  if (!q) {
-    results.textContent = tr("Type to search.");
-    return;
-  }
+interface SearchNameMatch {
+  path: string;
+  rel: string;
+}
+
+interface SearchContentMatch {
+  path: string;
+  rel: string;
+  line: number;
+  text: string;
+}
+
+interface SearchData {
+  names: SearchNameMatch[];
+  contents: SearchContentMatch[];
+}
+
+function searchRelativePath(path: string): string {
+  if (!rootPath) return path;
+  const root = rootPath.replace(/[\\/]+$/, "");
+  const rf = root.replace(/\\/g, "/").toLowerCase();
+  const pf = path.replace(/\\/g, "/");
+  if (pf.toLowerCase().startsWith(rf + "/")) return pf.slice(rf.length + 1);
+  return path;
+}
+
+async function searchWorkspace(q: string): Promise<SearchData> {
+  const names: SearchNameMatch[] = [];
+  const contents: SearchContentMatch[] = [];
+  if (!rootPath) return { names, contents };
   const files: string[] = [];
   await walkFiles(rootPath, files);
-  const matches: { path: string; line: number; text: string }[] = [];
   const lower = q.toLowerCase();
   for (const f of files) {
-    if (matches.length >= 200) break;
+    if (names.length >= 100 && contents.length >= 200) break;
+    const rel = searchRelativePath(f);
+    if (names.length < 100 && rel.toLowerCase().includes(lower)) {
+      names.push({ path: f, rel });
+    }
+    if (contents.length >= 200) continue;
     let content = "";
     try {
       content = await readTextFile(f);
@@ -5385,34 +6022,55 @@ async function doSearch(q: string, results: HTMLElement) {
     const lines = content.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].toLowerCase().includes(lower)) {
-        matches.push({
+        contents.push({
           path: f,
+          rel,
           line: i + 1,
           text: lines[i].trim().slice(0, 200),
         });
-        if (matches.length >= 200) break;
+        if (contents.length >= 200) break;
       }
     }
   }
-  if (matches.length === 0) {
-    results.textContent = "";
+  return { names, contents };
+}
+
+function renderSearchResults(results: HTMLElement, data: SearchData) {
+  results.innerHTML = "";
+  if (data.names.length === 0 && data.contents.length === 0) {
     const empty = document.createElement("div");
     empty.className = "search-empty";
     empty.textContent = tr("No results.");
     results.appendChild(empty);
     return;
   }
-  for (const m of matches) {
+  for (const m of data.names) {
     const item = document.createElement("div");
-    item.className = "search-result";
-    const rel = m.path.startsWith(rootPath)
-      ? m.path.slice(rootPath.length).replace(/^[\\/]+/, "")
-      : m.path;
+    item.className = "search-result search-result-name";
     const head = document.createElement("div");
     head.className = "search-result-head";
     const file = document.createElement("span");
     file.className = "search-result-file";
-    file.textContent = rel;
+    file.textContent = m.rel;
+    const kind = document.createElement("span");
+    kind.className = "search-result-kind";
+    kind.textContent = tr("File");
+    head.append(file, kind);
+    item.append(head);
+    item.onclick = async () => {
+      const name = m.path.split(/[\\/]/).pop() || "";
+      await openFile(m.path, name);
+    };
+    results.appendChild(item);
+  }
+  for (const m of data.contents) {
+    const item = document.createElement("div");
+    item.className = "search-result";
+    const head = document.createElement("div");
+    head.className = "search-result-head";
+    const file = document.createElement("span");
+    file.className = "search-result-file";
+    file.textContent = m.rel;
     const line = document.createElement("span");
     line.className = "search-result-line";
     line.textContent = ":" + m.line;
@@ -5422,7 +6080,7 @@ async function doSearch(q: string, results: HTMLElement) {
     snippet.textContent = m.text;
     item.append(head, snippet);
     item.onclick = async () => {
-      const name = m.path.split(/[\\\/]/).pop() || "";
+      const name = m.path.split(/[\\/]/).pop() || "";
       await openFile(m.path, name);
       jumpToLine(m.line);
     };
@@ -6756,7 +7414,14 @@ function renderSettings(c: HTMLElement) {
   makeNumber("Tab size", "tabSize", 1, 8);
   makeCheckbox("Word wrap", "wordWrap");
   makeCheckbox("Line numbers", "lineNumbers");
-  makeCheckbox("Auto save", "autoSave");
+  makeCheckbox("Auto save", "autoSave", () => {
+    if (editorSettings.autoSave) {
+      for (const f of openFiles.values()) if (f.dirty) scheduleAutoSave(f.path);
+    } else {
+      for (const p of [...autoSaveTimers.keys()]) cancelAutoSave(p);
+    }
+  });
+  makeNumber(tr("Auto save delay (ms)"), "autoSaveDelay", 200, 10000);
   makeCheckbox("Auto close brackets", "autoCloseBrackets");
   makeCheckbox("Bracket colorization", "bracketColorization");
   makeCheckbox("Highlight active line", "highlightActiveLine");
@@ -7281,6 +7946,12 @@ interface TermSession {
   compositionBase: string | null;
   pendingAccept: TermSuggestionItem | null;
   pendingAcceptBase: string | null;
+  // Reverse history search (Ctrl+R).
+  historySearchBox: HTMLElement;
+  historyQuery: HTMLInputElement;
+  historyPreview: HTMLElement;
+  historyOpen: boolean;
+  historyMatchPos: number;
 }
 let terminals: TermSession[] = [];
 let activeTerminal: TermSession | null = null;
@@ -7350,6 +8021,7 @@ interface EditorSettings {
   wordWrap: boolean;
   lineNumbers: boolean;
   autoSave: boolean;
+  autoSaveDelay: number;
   autoCloseBrackets: boolean;
   codeSuggestions: boolean;
   customSuggestions: string;
@@ -7376,6 +8048,7 @@ const defaultEditorSettings: EditorSettings = {
   wordWrap: false,
   lineNumbers: true,
   autoSave: false,
+  autoSaveDelay: 1000,
   autoCloseBrackets: true,
   codeSuggestions: true,
   customSuggestions: "",
@@ -7409,6 +8082,30 @@ function saveEditorSettings() {
   try {
     localStorage.setItem("editorSettings", JSON.stringify(editorSettings));
   } catch {}
+}
+const autoSaveTimers = new Map<string, number>();
+function cancelAutoSave(path: string) {
+  const timer = autoSaveTimers.get(path);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    autoSaveTimers.delete(path);
+  }
+}
+function scheduleAutoSave(path: string) {
+  if (!editorSettings.autoSave) return;
+  cancelAutoSave(path);
+  const delay = Math.max(
+    200,
+    Math.min(10000, editorSettings.autoSaveDelay || 1000),
+  );
+  const timer = window.setTimeout(() => {
+    autoSaveTimers.delete(path);
+    if (!editorSettings.autoSave) return;
+    const f = openFiles.get(path);
+    if (!f || !f.dirty || path.startsWith("untitled:")) return;
+    void saveFile(path);
+  }, delay);
+  autoSaveTimers.set(path, timer);
 }
 function applyEditorDesign() {
   const root = document.documentElement;
@@ -8836,6 +9533,75 @@ function sendTermKey(sess: TermSession, key: (typeof TERM_KEYS)[number]) {
   void invoke("pty_write", { id: sess.id, data: key.data });
 }
 
+function terminalHistoryMatches(sess: TermSession): string[] {
+  const q = sess.historyQuery.value.trim().toLowerCase();
+  const out: string[] = [];
+  for (const cmd of sess.history) {
+    if (!cmd.trim()) continue;
+    if (!q || cmd.toLowerCase().includes(q)) out.push(cmd);
+  }
+  return out;
+}
+
+function updateTerminalHistorySearch(sess: TermSession, resetPos = false) {
+  const matches = terminalHistoryMatches(sess);
+  if (resetPos) sess.historyMatchPos = 0;
+  if (matches.length === 0) {
+    sess.historyMatchPos = 0;
+    sess.historyPreview.textContent = tr("No matching command");
+    sess.historyPreview.classList.add("empty");
+    return;
+  }
+  sess.historyMatchPos = Math.max(
+    0,
+    Math.min(matches.length - 1, sess.historyMatchPos),
+  );
+  sess.historyPreview.classList.remove("empty");
+  sess.historyPreview.textContent = matches[sess.historyMatchPos];
+}
+
+function cycleTerminalHistorySearch(sess: TermSession, step: number) {
+  const matches = terminalHistoryMatches(sess);
+  if (matches.length === 0) {
+    updateTerminalHistorySearch(sess);
+    return;
+  }
+  sess.historyMatchPos = Math.max(
+    0,
+    Math.min(matches.length - 1, sess.historyMatchPos + step),
+  );
+  updateTerminalHistorySearch(sess);
+}
+
+function openTerminalHistorySearch(sess: TermSession) {
+  closeTerminalSuggestions(sess);
+  sess.historyOpen = true;
+  sess.historySearchBox.style.display = "";
+  sess.historyQuery.value = sess.input.value.trim();
+  sess.historyMatchPos = 0;
+  updateTerminalHistorySearch(sess, true);
+  sess.historyQuery.focus();
+  sess.historyQuery.select();
+}
+
+function closeTerminalHistorySearch(sess: TermSession, focusInput = true) {
+  if (!sess.historyOpen) return;
+  sess.historyOpen = false;
+  sess.historySearchBox.style.display = "none";
+  if (focusInput) sess.input.focus();
+}
+
+function acceptTerminalHistorySearch(sess: TermSession) {
+  const matches = terminalHistoryMatches(sess);
+  const match = matches[sess.historyMatchPos];
+  if (match !== undefined) {
+    sess.input.value = match;
+    sess.histIdx = -1;
+    sess.input.setSelectionRange(match.length, match.length);
+  }
+  closeTerminalHistorySearch(sess);
+}
+
 // Every terminal has its own input box, so each one needs its own key handler.
 function handleTerminalKey(sess: TermSession, e: KeyboardEvent) {
   const input = sess.input;
@@ -8857,6 +9623,17 @@ function handleTerminalKey(sess: TermSession, e: KeyboardEvent) {
       }
       return;
     }
+  }
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.code === "KeyR"
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    openTerminalHistorySearch(sess);
+    return;
   }
   if (e.key === "Enter") {
     e.preventDefault();
@@ -8994,7 +9771,25 @@ function createTerminalSession() {
   const suggestions = document.createElement("div");
   suggestions.className = "term-suggestions";
   suggestions.style.display = "none";
-  container.append(output, keyRow, suggestions, inputRow);
+  const historySearchBox = document.createElement("div");
+  historySearchBox.className = "term-history-search";
+  historySearchBox.style.display = "none";
+  const historyRow = document.createElement("div");
+  historyRow.className = "term-history-search-row";
+  const historyIcon = document.createElement("span");
+  historyIcon.className = "term-history-label";
+  historyIcon.textContent = "⌕";
+  const historyQuery = document.createElement("input");
+  historyQuery.type = "text";
+  historyQuery.className = "term-history-input";
+  historyQuery.placeholder = tr("Search command history...");
+  historyQuery.autocomplete = "off";
+  historyQuery.spellcheck = false;
+  const historyPreview = document.createElement("div");
+  historyPreview.className = "term-history-preview";
+  historyRow.append(historyIcon, historyQuery);
+  historySearchBox.append(historyRow, historyPreview);
+  container.append(output, keyRow, suggestions, historySearchBox, inputRow);
   inputRow.addEventListener("mousedown", (e) => {
     if (e.target !== input) {
       e.preventDefault();
@@ -9088,7 +9883,43 @@ function createTerminalSession() {
     compositionBase: null,
     pendingAccept: null,
     pendingAcceptBase: null,
+    historySearchBox,
+    historyQuery,
+    historyPreview,
+    historyOpen: false,
+    historyMatchPos: 0,
   };
+  historyQuery.addEventListener("input", () =>
+    updateTerminalHistorySearch(sess, true),
+  );
+  historyQuery.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      acceptTerminalHistorySearch(sess);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeTerminalHistorySearch(sess);
+    } else if (
+      e.key === "ArrowUp" ||
+      ((e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.code === "KeyR")
+    ) {
+      e.preventDefault();
+      cycleTerminalHistorySearch(sess, 1);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      cycleTerminalHistorySearch(sess, -1);
+    }
+  });
+  historyQuery.addEventListener("blur", () => {
+    window.setTimeout(() => {
+      if (sess.historyOpen && document.activeElement !== historyQuery)
+        closeTerminalHistorySearch(sess, false);
+    }, 0);
+  });
   input.addEventListener("keydown", (e) => handleTerminalKey(sess, e));
   input.addEventListener("input", () => {
     if (sess.composing) return;
@@ -9154,10 +9985,12 @@ function createTerminalSession() {
 function switchTerminal(sess: TermSession) {
   if (activeTerminal) {
     closeTerminalSuggestions(activeTerminal);
+    closeTerminalHistorySearch(activeTerminal, false);
     activeTerminal.container.style.display = "none";
     activeTerminal.tab.classList.remove("active");
   }
   closeTerminalSuggestions(sess);
+  closeTerminalHistorySearch(sess, false);
   activeTerminal = sess;
   termState = sess.state;
   termOutput = sess.output;
@@ -9380,9 +10213,4 @@ async function initTerminal() {
   renderProblemsPanel();
   await initTerminal();
   refreshAppLanguageUI();
-  setInterval(() => {
-    if (!editorSettings.autoSave || !activePath) return;
-    const f = openFiles.get(activePath);
-    if (f && f.dirty) saveActive();
-  }, 2000);
 })();

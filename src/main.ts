@@ -400,6 +400,7 @@ function renderSidebar(act: string) {
         : "from-left"
       : "";
   sidebarCurrentAct = act;
+  c.classList.remove("debug-panel");
   c.innerHTML = "";
   if (act === "explorer") renderExplorer(c);
   else if (act === "search") renderSearch(c);
@@ -6987,7 +6988,9 @@ function scheduleDebugRefresh() {
     debugTimer = null;
     if (debugPanelEl && debugPanelEl.isConnected) {
       evaluateWatches();
-      renderDebug(debugPanelEl);
+      // The panel element is the shared sidebar, so only redraw it while
+      // Debug is the view on screen.
+      if (sidebarCurrentAct === "debug") renderDebug(debugPanelEl);
       renderProblemsPanel();
     }
   }, 500);

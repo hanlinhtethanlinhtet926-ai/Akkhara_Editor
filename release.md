@@ -1,20 +1,18 @@
-# Akkhara Editor v1.2.0
+# Akkhara Editor v1.3.4
 
 ## What's New
-- Added a unified GitHub Actions workflow for downloadable Windows, Linux, macOS, iOS, and Android files.
-- Made Android and iOS release workflows runnable with valid Tauri build commands.
-- Added Android AAB build support with runner SDK and NDK paths.
-- Added iOS archive build support for runners without Apple signing secrets.
-- Gated desktop-only terminal support so mobile builds compile.
-- Added cdylib crate type for Android builds.
+- Added terminal command suggestions for PowerShell, cmd, bash, zsh, fish, and sh.
+- Added terminal suggestions in Settings, with custom command support.
+- Added app language support for English and Myanmar, saved between restarts.
+- Added IME-friendly Tab and Enter completion for Myanmar keyboard input in the editor.
+- Added file drag and drop from the computer into Explorer, and move between folders.
+- Added terminal control keys for Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+L, and Esc.
+- Added safer terminal tab numbering.
 
 ## Fixes
-- Fixed Android build failure caused by the termios crate.
-- Fixed iOS build failure caused by the empty development team value.
-- Fixed iOS export method value (`app-store-connect`).
+- Fixed false `E002` on Myanmar condition headers ending with `ဖြစ်ရင်`, `မဖြစ်ရင်`, `ဖြစ်နေရင်`, and `မဖြစ်နေရင်`.
+- Fixed several terminal input and tab handling issues.
 
 ## Build
 - `npm run build` passes.
-- `npm run test:diag` passes (96 fixtures).
-- Android workflow test passed.
-- iOS workflow test passed.
+- `npm run test:diag` passes (100 fixtures).

@@ -7185,6 +7185,16 @@ function collectProblems(chunk: string, file?: string) {
       .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")
       .replace(/\x1b./g, "");
     const line = stripped.trim();
+    // A new compile, including one typed by hand in the terminal, replaces
+    // every earlier result: "Compiling app 0.1.0 (C:\\path)".
+    if (/^Compiling\s+\S+\s+\S+\s+\(.+\)$/.test(line)) {
+      problems.length = 0;
+      pendingProblem = null;
+      frameSourceStart = -1;
+      reportFile = null;
+      changed = true;
+      continue;
+    }
     // Report header for one file: "--- a.akk ---".
     const reportHead = line.match(/^---\s+(.+?\.akk)\s+---$/);
     if (reportHead) {

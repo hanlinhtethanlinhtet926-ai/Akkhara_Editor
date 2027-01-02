@@ -540,6 +540,26 @@ const fixtures = [
     text: "print(x);\nx = 1;",
     expected: [],
   },
+  {
+    name: "Myanmar condition header ending in ဖြစ်ရင် has no E002",
+    text: 'name = "Hanlinhtet";\n(name == "Hanlinhtet") ဖြစ်ရင်\n  "Owner" ကို ပြပါ။\nပြီး။',
+    expected: [],
+  },
+  {
+    name: "Myanmar condition header ending in မဖြစ်ရင် has no E002",
+    text: 'name = "Hanlinhtet";\n(name == "Hanlinhtet") မဖြစ်ရင်\n  "Owner" ကို ပြပါ။\nပြီး။',
+    expected: [],
+  },
+  {
+    name: "Myanmar condition header ending in ဖြစ်နေရင် has no E002",
+    text: 'name = "Hanlinhtet";\n(name == "Hanlinhtet") ဖြစ်နေရင်\n  "Owner" ကို ပြပါ။\nပြီး။',
+    expected: [],
+  },
+  {
+    name: "Myanmar condition header ending in မဖြစ်နေရင် has no E002",
+    text: 'name = "Hanlinhtet";\n(name == "Hanlinhtet") မဖြစ်နေရင်\n  "Owner" ကို ပြပါ။\nပြီး။',
+    expected: [],
+  },
 ];
 
 let passed = 0;

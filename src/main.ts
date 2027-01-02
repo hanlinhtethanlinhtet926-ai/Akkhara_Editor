@@ -37,6 +37,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { akkharaLanguage, akkharaHighlighting } from "./akkhara-lang";
+import { applyStaticLanguage, getLanguage, setLanguage, tr } from "./i18n";
 import { checkAkkhara } from "./akkhara-diag";
 import { htmlLanguage, htmlHighlighting } from "./html-lang";
 import { pyLanguage, pyHighlighting } from "./py-lang";
@@ -355,7 +356,7 @@ document.querySelectorAll(".act-btn").forEach((btn) => {
     btn.classList.add("active");
     const act = (btn as HTMLElement).dataset.act || "explorer";
     const title = document.getElementById("sidebar-title");
-    if (title) title.textContent = activityTitles[act] || act;
+    if (title) title.textContent = tr(activityTitles[act] || act);
     renderSidebar(act);
     if (window.matchMedia("(max-width: 820px)").matches)
       toggleMobileSidebar(true);
@@ -372,6 +373,22 @@ function renderSidebar(act: string) {
   else if (act === "debug") renderDebug(c);
   else if (act === "settings") renderSettings(c);
   else c.textContent = act;
+}
+
+function refreshAppLanguageUI() {
+  applyStaticLanguage();
+  const active = document.querySelector(".act-btn.active") as HTMLElement | null;
+  const act = active?.dataset.act || "explorer";
+  const title = document.getElementById("sidebar-title");
+  if (title) title.textContent = tr(activityTitles[act] || act);
+  renderSidebar(act);
+  renderProblemsPanel();
+  for (const sess of terminals) {
+    sess.input.placeholder = tr("Type a command and press Enter");
+  }
+  const toggle = document.getElementById("term-toggle");
+  if (toggle) toggle.textContent = tr(terminalVisible ? "hide" : "show");
+  updateStatusBar();
 }
 
 // Resizers (sidebar width, terminal height, problems width)
@@ -735,10 +752,10 @@ async function renderExplorer(c: HTMLElement) {
     empty.className = "explorer-empty";
     const msg = document.createElement("div");
     msg.className = "explorer-empty-text";
-    msg.textContent = "No folder opened.";
+    msg.textContent = tr("No folder opened.");
     const btn = document.createElement("button");
     btn.className = "tool-btn";
-    btn.textContent = "Open Folder";
+    btn.textContent = tr("Open Folder");
     btn.addEventListener("click", openFolder);
     empty.append(msg, btn);
     c.appendChild(empty);
@@ -760,24 +777,24 @@ async function renderExplorer(c: HTMLElement) {
     b.addEventListener("click", fn);
     toolbar.appendChild(b);
   };
-  addTool("Open", "Open another folder", openFolder);
-  addTool("+ File", "New file in root folder", newFile);
-  addTool("+ Folder", "New folder in root folder", newFolder);
-  addTool("↻", "Refresh explorer", () => void refreshExplorer());
-  addTool("⇤", "Collapse all folders", () => {
+  addTool(tr("Open"), tr("Open another folder"), openFolder);
+  addTool(tr("+ File"), tr("New file in root folder"), newFile);
+  addTool(tr("+ Folder"), tr("New folder in root folder"), newFolder);
+  addTool("↻", tr("Refresh explorer"), () => void refreshExplorer());
+  addTool("⇤", tr("Collapse all folders"), () => {
     expandedDirs.clear();
     saveExpandedDirs();
     void refreshExplorer();
   });
-  addTool("⌖", "Reveal active file", revealActiveInExplorer);
-  addTool("▶ Run", "Run active file", runFile);
-  addTool("Build", "Build active file", buildFile);
+  addTool("⌖", tr("Reveal active file"), revealActiveInExplorer);
+  addTool(tr("▶ Run"), tr("Run active file"), runFile);
+  addTool(tr("Build"), tr("Build active file"), buildFile);
   c.appendChild(toolbar);
 
   const filter = document.createElement("input");
   filter.type = "text";
   filter.className = "explorer-filter";
-  filter.placeholder = "Filter files…";
+  filter.placeholder = tr("Filter files…");
   filter.value = explorerFilter;
   filter.spellcheck = false;
   filter.addEventListener("input", () => {
@@ -1543,6 +1560,7 @@ const imeAccept = ViewPlugin.define((view) => {
 });
 
 function akkharaCompletion(context: any) {
+  if (!editorSettings.codeSuggestions) return null;
   const word = context.matchBefore(/[\p{L}\p{N}\p{M}_(]+/u);
   if (!word || word.from === word.to) return null;
   const typed = word.text.normalize("NFC");
@@ -1551,12 +1569,17 @@ function akkharaCompletion(context: any) {
   const names = [...vars, ...fns, ...cls];
   const opts: any[] = [];
   const seen = new Set<string>();
-  const add = (label: string) => {
+  const add = (label: string, boost = 0) => {
     const normalized = label.normalize("NFC");
     if (normalized === typed || seen.has(normalized)) return;
     seen.add(normalized);
-    opts.push({ label: normalized });
+    opts.push({ label: normalized, boost });
   };
+  // The user's own words from Settings, ranked above the rest.
+  for (const line of editorSettings.customSuggestions.split("\n")) {
+    const own = line.trim().normalize("NFC");
+    if (own && own.startsWith(typed)) add(own, 10);
+  }
   // ကို first
   if ("ကို".startsWith(typed) && typed !== "ကို") add("ကို");
   // names from file
@@ -2186,7 +2209,7 @@ function activityMenuItems(act: string): { label: string; fn: () => void }[] {
         b.classList.toggle("active", (b as HTMLElement).dataset.act === name),
       );
     const title = document.getElementById("sidebar-title");
-    if (title) title.textContent = activityTitles[name] || name;
+    if (title) title.textContent = tr(activityTitles[name] || name);
     renderSidebar(name);
   };
   if (act === "terminal") {
@@ -3671,12 +3694,24 @@ function updateStatusBar() {
     return s;
   };
   if (!editorView) {
-    el.appendChild(mk("Ln 1, Col 1"));
+    el.appendChild(
+      mk(
+        getLanguage() === "my"
+          ? "လိုင်း 1၊ ကော်လံ 1"
+          : "Ln 1, Col 1",
+      ),
+    );
   } else {
     const pos = editorView.state.selection.main.head;
     const line = editorView.state.doc.lineAt(pos);
     const col = pos - line.from + 1;
-    el.appendChild(mk(`Ln ${line.number}, Col ${col}`));
+    el.appendChild(
+      mk(
+        getLanguage() === "my"
+          ? `လိုင်း ${line.number}၊ ကော်လံ ${col}`
+          : `Ln ${line.number}, Col ${col}`,
+      ),
+    );
   }
   el.appendChild(mk("UTF-8"));
   el.appendChild(mk(languageForPath(activePath)));
@@ -3845,7 +3880,7 @@ async function setTerminalVisible(v: boolean) {
   const bottomRow = document.getElementById("bottom-row");
   if (bottomRow) bottomRow.style.display = v ? "" : "none";
   const t = document.getElementById("term-toggle");
-  if (t) t.textContent = v ? "hide" : "show";
+  if (t) t.textContent = tr(v ? "hide" : "show");
   if (v) termInput?.focus();
 }
 document.getElementById("term-toggle")?.addEventListener("click", async () => {
@@ -4032,7 +4067,7 @@ function showMenu(ev: MouseEvent, items: { label: string; fn: () => void }[]) {
   for (const it of items) {
     const row = document.createElement("div");
     row.className = "ctx-menu-item";
-    row.textContent = it.label;
+    row.textContent = tr(it.label);
     row.addEventListener("click", (e) => {
       e.stopPropagation();
       m.remove();
@@ -5105,11 +5140,11 @@ function showAppAlert(message: string, title = "Alert") {
   icon.textContent = "!";
   const titleEl = document.createElement("div");
   titleEl.className = "alert-title";
-  titleEl.textContent = title;
+  titleEl.textContent = tr(title);
   head.append(icon, titleEl);
   const body = document.createElement("div");
   body.className = "alert-body";
-  body.textContent = message;
+  body.textContent = tr(message);
   const actions = document.createElement("div");
   actions.className = "modal-actions alert-actions";
   const ok = document.createElement("button");
@@ -5272,11 +5307,11 @@ function renderSearch(c: HTMLElement) {
   const input = document.createElement("input");
   input.type = "text";
   input.className = "search-input";
-  input.placeholder = "Search in files...";
+  input.placeholder = tr("Search in files...");
   box.append(icon, input);
   const meta = document.createElement("div");
   meta.className = "search-meta";
-  meta.textContent = rootPath ? "Type to search." : "Open a folder first.";
+  meta.textContent = rootPath ? tr("Type to search.") : tr("Open a folder first.");
   const results = document.createElement("div");
   results.className = "search-results";
   c.append(box, meta, results);
@@ -5287,21 +5322,21 @@ function renderSearch(c: HTMLElement) {
       const q = input.value.trim();
       if (!q) {
         meta.textContent = rootPath
-          ? "Type to search."
-          : "Open a folder first.";
+          ? tr("Type to search.")
+          : tr("Open a folder first.");
         results.innerHTML = "";
         return;
       }
-      meta.textContent = "Searching...";
+      meta.textContent = tr("Searching...");
       await doSearch(q, results);
       const n = results.querySelectorAll(".search-result").length;
       meta.textContent = n
-        ? n + " result" + (n === 1 ? "" : "s")
-        : "No results.";
+        ? n + " " + tr(n === 1 ? "result" : "results")
+        : tr("No results.");
     }, 300);
   });
   results.textContent = "";
-  if (!rootPath) meta.textContent = "Open a folder first.";
+  if (!rootPath) meta.textContent = tr("Open a folder first.");
 }
 
 async function walkFiles(dir: string, out: string[]) {
@@ -5328,11 +5363,11 @@ async function walkFiles(dir: string, out: string[]) {
 async function doSearch(q: string, results: HTMLElement) {
   results.innerHTML = "";
   if (!rootPath) {
-    results.textContent = "Open a folder first.";
+    results.textContent = tr("Open a folder first.");
     return;
   }
   if (!q) {
-    results.textContent = "Type to search.";
+    results.textContent = tr("Type to search.");
     return;
   }
   const files: string[] = [];
@@ -5363,7 +5398,7 @@ async function doSearch(q: string, results: HTMLElement) {
     results.textContent = "";
     const empty = document.createElement("div");
     empty.className = "search-empty";
-    empty.textContent = "No results.";
+    empty.textContent = tr("No results.");
     results.appendChild(empty);
     return;
   }
@@ -5581,7 +5616,7 @@ function renderGit(c: HTMLElement) {
   if (!rootPath) {
     const empty = document.createElement("div");
     empty.className = "git-empty";
-    empty.textContent = "Open a folder first.";
+    empty.textContent = tr("Open a folder first.");
     c.appendChild(empty);
     return;
   }
@@ -5597,7 +5632,7 @@ function renderGit(c: HTMLElement) {
   remote.title = gitRemote;
   const sync = document.createElement("button");
   sync.className = "tool-btn git-sync";
-  sync.title = "Refresh status";
+  sync.title = tr("Refresh status");
   sync.textContent = "↻";
   sync.addEventListener("click", () => refreshGitPanel());
   head.append(branch, remote, sync);
@@ -5610,7 +5645,7 @@ function renderGit(c: HTMLElement) {
   if (changes.length === 0) {
     const clean = document.createElement("div");
     clean.className = "git-clean";
-    clean.textContent = "✓ No changes";
+    clean.textContent = tr("✓ No changes");
     c.appendChild(clean);
   }
 
@@ -5620,7 +5655,7 @@ function renderGit(c: HTMLElement) {
     sec.className = "git-section";
     const h = document.createElement("div");
     h.className = "git-section-head";
-    h.textContent = title + " (" + list.length + ")";
+    h.textContent = tr(title) + " (" + list.length + ")";
     sec.appendChild(h);
     for (const f of list) {
       const row = document.createElement("div");
@@ -5628,7 +5663,7 @@ function renderGit(c: HTMLElement) {
       const badge = document.createElement("span");
       badge.className = "git-badge git-" + (GIT_LETTER[f.code] || "M");
       badge.textContent = GIT_LETTER[f.code] || "M";
-      badge.title = f.label;
+      badge.title = tr(f.label);
       const name = document.createElement("span");
       name.className = "git-file-name";
       name.textContent = f.path.split(/[\\/]/).pop() || f.path;
@@ -5637,7 +5672,7 @@ function renderGit(c: HTMLElement) {
       const parts = f.path.split(/[\\/]/);
       dir.textContent = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
       row.append(badge, name, dir);
-      row.title = f.path + " — " + f.label;
+      row.title = f.path + " — " + tr(f.label);
       row.addEventListener("click", async () => {
         const full = joinPath(rootPath!, f.path);
         try {
@@ -5694,7 +5729,7 @@ function renderGit(c: HTMLElement) {
   box.className = "git-commit-box";
   const msg = document.createElement("textarea");
   msg.className = "git-msg";
-  msg.placeholder = "Message (Ctrl+Enter to commit)";
+  msg.placeholder = tr("Message (Ctrl+Enter to commit)");
   msg.value = gitCommitMsg;
   msg.rows = 2;
   msg.addEventListener("input", () => {
@@ -5708,7 +5743,7 @@ function renderGit(c: HTMLElement) {
   });
   const commitBtn = document.createElement("button");
   commitBtn.className = "git-btn git-commit";
-  commitBtn.textContent = "✓ Commit";
+  commitBtn.textContent = tr("✓ Commit");
   commitBtn.disabled = !staged.length;
   commitBtn.addEventListener("click", () => gitCommit());
   box.append(msg, commitBtn);
@@ -5727,24 +5762,24 @@ function renderGit(c: HTMLElement) {
   };
   actions.append(
     mk(
-      "Stage All",
-      "Stage every changed file",
+      tr("Stage All"),
+      tr("Stage every changed file"),
       () => gitAction(["add", "-A"]),
       "git-stage-all",
     ),
     mk(
-      "Unstage All",
-      "Unstage every file",
+      tr("Unstage All"),
+      tr("Unstage every file"),
       () => gitAction(["reset", "HEAD", "--", "."]),
       "git-unstage-all",
     ),
-    mk("↻", "Refresh", async () => {
+    mk("↻", tr("Refresh"), async () => {
       await loadGitState();
       renderGit(c);
     }),
-    mk("⇣ Pull", "Pull", gitPull),
-    mk("⇡ Push", "Push", gitPush),
-    mk("Log", "Show recent commits", async () => {
+    mk(tr("⇣ Pull"), tr("Pull"), gitPull),
+    mk(tr("⇡ Push"), tr("Push"), gitPush),
+    mk(tr("Log"), tr("Show recent commits"), async () => {
       const r = await runGit([
         "-C",
         rootPath || ".",
@@ -5774,7 +5809,7 @@ async function refreshGitLog(c: HTMLElement) {
   if (!logs.length) return;
   const h = document.createElement("div");
   h.className = "git-section-head";
-  h.textContent = "Commits";
+  h.textContent = tr("Commits");
   wrap.appendChild(h);
   for (const l of logs) {
     const row = document.createElement("div");
@@ -5952,7 +5987,7 @@ function renderDebug(c: HTMLElement) {
   if (!activePath) {
     const empty = document.createElement("div");
     empty.className = "debug-empty";
-    empty.textContent = "Open a .akk file to debug.";
+    empty.textContent = tr("Open a .akk file to debug.");
     c.appendChild(empty);
     return;
   }
@@ -5967,12 +6002,12 @@ function renderDebug(c: HTMLElement) {
   head.className = "debug-head";
   const title = document.createElement("div");
   title.className = "debug-title";
-  title.textContent = file || "Untitled";
+  title.textContent = file || tr("Untitled");
   title.title = activePath;
   const runBtn = document.createElement("button");
   runBtn.className = "tool-btn debug-run";
-  runBtn.textContent = "▶ Debug Run";
-  runBtn.title = "Save and run the file in the terminal";
+  runBtn.textContent = tr("▶ Debug Run");
+  runBtn.title = tr("Save and run the file in the terminal");
   runBtn.disabled = debugRunning;
   runBtn.addEventListener("click", async () => {
     debugRunning = true;
@@ -5981,8 +6016,8 @@ function renderDebug(c: HTMLElement) {
   });
   const stopBtn = document.createElement("button");
   stopBtn.className = "tool-btn debug-stop";
-  stopBtn.textContent = "■ Stop";
-  stopBtn.title = "Send Ctrl+C to the terminal";
+  stopBtn.textContent = tr("■ Stop");
+  stopBtn.title = tr("Send Ctrl+C to the terminal");
   stopBtn.addEventListener("click", async () => {
     try {
       await invoke("pty_write", {
@@ -5998,11 +6033,13 @@ function renderDebug(c: HTMLElement) {
   const status = document.createElement("div");
   status.className = "debug-status";
   status.textContent =
-    (errCount ? "✖ " + errCount + " error" + (errCount === 1 ? "" : "s") : "") +
+    (errCount
+      ? "✖ " + errCount + " " + tr(errCount === 1 ? "error" : "errors")
+      : "") +
       (errCount && warnCount ? "  " : "") +
       (warnCount
-        ? "⚠ " + warnCount + " warning" + (warnCount === 1 ? "" : "s")
-        : "") || "✓ No problems in this file";
+        ? "⚠ " + warnCount + " " + tr(warnCount === 1 ? "warning" : "warnings")
+        : "") || tr("✓ No problems in this file");
   status.classList.toggle("ok", !errCount && !warnCount);
   c.appendChild(status);
 
@@ -6010,7 +6047,7 @@ function renderDebug(c: HTMLElement) {
   const sec = (name: string) => {
     const el = document.createElement("div");
     el.className = "debug-section-head";
-    el.textContent = name;
+    el.textContent = tr(name);
     c.appendChild(el);
   };
   if (entries.length) {
@@ -6026,9 +6063,10 @@ function renderDebug(c: HTMLElement) {
       code.textContent = p.code;
       const msg = document.createElement("span");
       msg.className = "debug-issue-msg";
-      msg.textContent = p.text + (p.line ? "  (line " + p.line + ")" : "");
+      msg.textContent =
+        p.text + (p.line ? "  (" + tr("line") + " " + p.line + ")" : "");
       row.append(code, msg);
-      row.title = "Click to jump to line " + p.line;
+      row.title = tr("Click to jump to line") + " " + p.line;
       row.addEventListener("click", () => {
         void openFile(
           p.file || activePath!,
@@ -6052,7 +6090,7 @@ function renderDebug(c: HTMLElement) {
     const x = document.createElement("button");
     x.className = "debug-watch-del";
     x.textContent = "✕";
-    x.title = "Remove watch";
+    x.title = tr("Remove watch");
     x.addEventListener("click", () => {
       debugWatches.splice(i, 1);
       saveDebugWatches();
@@ -6064,14 +6102,14 @@ function renderDebug(c: HTMLElement) {
     const val = document.createElement("span");
     val.className = "debug-watch-val" + (w.ok ? "" : " bad");
     val.textContent = w.ok ? w.value : "?";
-    val.title = w.ok ? "Value" : "Value is not available yet";
+    val.title = w.ok ? tr("Value") : tr("Value is not available yet");
     row.append(x, expr, val);
     watchBox.appendChild(row);
   }
   if (!debugWatches.length) {
     const none = document.createElement("div");
     none.className = "debug-empty";
-    none.textContent = "No watch expressions.";
+    none.textContent = tr("No watch expressions.");
     watchBox.appendChild(none);
   }
   c.appendChild(watchBox);
@@ -6079,12 +6117,12 @@ function renderDebug(c: HTMLElement) {
   form.className = "debug-add";
   const input = document.createElement("input");
   input.className = "debug-add-input";
-  input.placeholder = "Add watch, e.g. x + 1";
+  input.placeholder = tr("Add watch, e.g. x + 1");
   input.spellcheck = false;
   const add = document.createElement("button");
   add.type = "submit";
   add.className = "tool-btn";
-  add.textContent = "+ Watch";
+  add.textContent = tr("+ Watch");
   form.append(input, add);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -6102,7 +6140,7 @@ function renderDebug(c: HTMLElement) {
   if (debugLastRun) {
     const last = document.createElement("div");
     last.className = "debug-last";
-    last.textContent = "Last run: " + debugLastRun;
+    last.textContent = tr("Last run:") + " " + debugLastRun;
     last.title = debugLastRun;
     c.appendChild(last);
   }
@@ -6259,11 +6297,46 @@ function clearProblems() {
   renderProblemsPanel();
 }
 function renderSettings(c: HTMLElement) {
+  const langTitle = document.createElement("div");
+  langTitle.className = "settings-section-title";
+  langTitle.textContent = tr("Language");
+  c.appendChild(langTitle);
+  const langRow = document.createElement("div");
+  langRow.style.display = "flex";
+  langRow.style.alignItems = "center";
+  langRow.style.gap = "8px";
+  langRow.style.padding = "4px 0";
+  const langLbl = document.createElement("label");
+  langLbl.textContent = tr("App Language");
+  langLbl.style.color = "var(--text)";
+  langLbl.style.flex = "1";
+  const langSel = document.createElement("select");
+  langSel.style.background = "var(--panel)";
+  langSel.style.color = "var(--text)";
+  langSel.style.border = "1px solid var(--border)";
+  langSel.style.padding = "4px 6px";
+  for (const [val, text] of [
+    ["en", "English"],
+    ["my", "မြန်မာ"],
+  ]) {
+    const opt = document.createElement("option");
+    opt.value = val;
+    opt.textContent = text;
+    if (getLanguage() === val) opt.selected = true;
+    langSel.appendChild(opt);
+  }
+  langSel.addEventListener("change", () => {
+    setLanguage(langSel.value === "my" ? "my" : "en");
+    refreshAppLanguageUI();
+  });
+  langRow.append(langLbl, langSel);
+  c.appendChild(langRow);
+
   const current =
     document.documentElement.getAttribute("data-theme") || "lacquer";
   const title = document.createElement("div");
   title.className = "settings-section-title";
-  title.textContent = "Color Theme";
+  title.textContent = tr("Color Theme");
   c.appendChild(title);
   const grid = document.createElement("div");
   grid.className = "theme-grid";
@@ -6309,7 +6382,7 @@ function renderSettings(c: HTMLElement) {
 
   const accentTitle = document.createElement("div");
   accentTitle.className = "settings-section-title";
-  accentTitle.textContent = "Accent Color";
+  accentTitle.textContent = tr("Accent Color");
   c.appendChild(accentTitle);
   const accentRow = document.createElement("div");
   accentRow.style.display = "flex";
@@ -6369,7 +6442,7 @@ function renderSettings(c: HTMLElement) {
 
   const akkTitle = document.createElement("div");
   akkTitle.className = "settings-section-title";
-  akkTitle.textContent = "Akkhara Compiler";
+  akkTitle.textContent = tr("Akkhara Compiler");
   c.appendChild(akkTitle);
   const akkRow = document.createElement("div");
   akkRow.style.display = "flex";
@@ -6398,7 +6471,7 @@ function renderSettings(c: HTMLElement) {
 
   const fontTitle = document.createElement("div");
   fontTitle.className = "settings-section-title";
-  fontTitle.textContent = "Editor Font Size";
+  fontTitle.textContent = tr("Editor Font Size");
   c.appendChild(fontTitle);
   const fontRow = document.createElement("div");
   fontRow.style.display = "flex";
@@ -6436,7 +6509,7 @@ function renderSettings(c: HTMLElement) {
   // Editor font family
   const effTitle = document.createElement("div");
   effTitle.className = "settings-section-title";
-  effTitle.textContent = "Editor Font Family";
+  effTitle.textContent = tr("Editor Font Family");
   c.appendChild(effTitle);
   const effRow = document.createElement("div");
   effRow.style.display = "flex";
@@ -6498,7 +6571,7 @@ function renderSettings(c: HTMLElement) {
   // Editor line height
   const elhTitle = document.createElement("div");
   elhTitle.className = "settings-section-title";
-  elhTitle.textContent = "Editor Line Height";
+  elhTitle.textContent = tr("Editor Line Height");
   c.appendChild(elhTitle);
   const elhRow = document.createElement("div");
   elhRow.style.display = "flex";
@@ -6536,7 +6609,7 @@ function renderSettings(c: HTMLElement) {
   // Editor letter spacing
   const elsTitle = document.createElement("div");
   elsTitle.className = "settings-section-title";
-  elsTitle.textContent = "Editor Letter Spacing (px)";
+  elsTitle.textContent = tr("Editor Letter Spacing (px)");
   c.appendChild(elsTitle);
   const elsRow = document.createElement("div");
   elsRow.style.display = "flex";
@@ -6573,7 +6646,7 @@ function renderSettings(c: HTMLElement) {
 
   const termFontTitle = document.createElement("div");
   termFontTitle.className = "settings-section-title";
-  termFontTitle.textContent = "Terminal Font Size";
+  termFontTitle.textContent = tr("Terminal Font Size");
   c.appendChild(termFontTitle);
   const termFontRow = document.createElement("div");
   termFontRow.style.display = "flex";
@@ -6607,7 +6680,7 @@ function renderSettings(c: HTMLElement) {
 
   const edTitle = document.createElement("div");
   edTitle.className = "settings-section-title";
-  edTitle.textContent = "Editor Settings";
+  edTitle.textContent = tr("Editor Settings");
   c.appendChild(edTitle);
 
   const makeCheckbox = (
@@ -6624,7 +6697,7 @@ function renderSettings(c: HTMLElement) {
     cb.type = "checkbox";
     cb.checked = !!editorSettings[key];
     const lbl = document.createElement("label");
-    lbl.textContent = label;
+    lbl.textContent = tr(label);
     lbl.style.color = "var(--text)";
     cb.addEventListener("change", () => {
       (editorSettings as any)[key] = cb.checked;
@@ -6731,6 +6804,37 @@ function renderSettings(c: HTMLElement) {
   makeCheckbox("Format on save", "formatOnSave");
   makeCheckbox("Check Akkhara on save (runs akk)", "akkCheckOnSave");
 
+  const sugTitle = document.createElement("div");
+  sugTitle.className = "settings-section-title";
+  sugTitle.textContent = tr("Code Suggestions");
+  c.appendChild(sugTitle);
+  makeCheckbox("Show code suggestions", "codeSuggestions");
+  const sugHint = document.createElement("label");
+  sugHint.textContent = tr("My words (one per line)");
+  sugHint.style.color = "var(--text)";
+  const sugInput = document.createElement("textarea");
+  sugInput.rows = 6;
+  sugInput.spellcheck = false;
+  sugInput.value = editorSettings.customSuggestions;
+  sugInput.style.width = "100%";
+  sugInput.style.boxSizing = "border-box";
+  sugInput.style.resize = "vertical";
+  sugInput.style.fontFamily = "Padauk, monospace";
+  sugInput.style.background = "var(--panel)";
+  sugInput.style.color = "var(--text)";
+  sugInput.style.border = "1px solid var(--border)";
+  sugInput.style.padding = "4px 6px";
+  const sugSave = document.createElement("button");
+  sugSave.textContent = "Save";
+  sugSave.className = "tool-btn";
+  sugSave.addEventListener("click", () => {
+    editorSettings.customSuggestions = sugInput.value;
+    saveEditorSettings();
+    sugSave.textContent = "Saved";
+    setTimeout(() => (sugSave.textContent = "Save"), 800);
+  });
+  c.append(sugHint, sugInput, sugSave);
+
   // Cursor style dropdown
   {
     const row = document.createElement("div");
@@ -6739,7 +6843,7 @@ function renderSettings(c: HTMLElement) {
     row.style.gap = "8px";
     row.style.padding = "4px 0";
     const lbl = document.createElement("label");
-    lbl.textContent = "Cursor style";
+    lbl.textContent = tr("Cursor style");
     lbl.style.color = "var(--text)";
     lbl.style.flex = "1";
     const sel = document.createElement("select");
@@ -6754,7 +6858,7 @@ function renderSettings(c: HTMLElement) {
     ]) {
       const opt = document.createElement("option");
       opt.value = val;
-      opt.textContent = text;
+      opt.textContent = tr(text);
       if (editorSettings.cursorStyle === val) opt.selected = true;
       sel.appendChild(opt);
     }
@@ -6779,7 +6883,7 @@ function renderSettings(c: HTMLElement) {
     row.style.gap = "8px";
     row.style.padding = "4px 0";
     const lbl = document.createElement("label");
-    lbl.textContent = label;
+    lbl.textContent = tr(label);
     lbl.style.color = "var(--text)";
     lbl.style.flex = "1";
     const inp = document.createElement("input");
@@ -6803,7 +6907,7 @@ function renderSettings(c: HTMLElement) {
     inp.style.background = "transparent";
     inp.style.cursor = "pointer";
     const reset = document.createElement("button");
-    reset.textContent = "Default";
+    reset.textContent = tr("Default");
     reset.className = "tool-btn";
     inp.addEventListener("input", () => {
       editorSettings[key] = inp.value;
@@ -6831,7 +6935,7 @@ function renderSettings(c: HTMLElement) {
 
   const termSettingsTitle = document.createElement("div");
   termSettingsTitle.className = "settings-section-title";
-  termSettingsTitle.textContent = "Terminal Settings";
+  termSettingsTitle.textContent = tr("Terminal Settings");
   c.appendChild(termSettingsTitle);
 
   const makeTermCheckbox = (label: string, key: keyof TermSettings) => {
@@ -6844,7 +6948,7 @@ function renderSettings(c: HTMLElement) {
     cb.type = "checkbox";
     cb.checked = !!termSettings[key];
     const lbl = document.createElement("label");
-    lbl.textContent = label;
+    lbl.textContent = tr(label);
     lbl.style.color = "var(--text)";
     cb.addEventListener("change", () => {
       (termSettings as any)[key] = cb.checked;
@@ -6868,7 +6972,7 @@ function renderSettings(c: HTMLElement) {
     row.style.gap = "8px";
     row.style.padding = "4px 0";
     const lbl = document.createElement("label");
-    lbl.textContent = label;
+    lbl.textContent = tr(label);
     lbl.style.color = "var(--text)";
     lbl.style.flex = "1";
     const inp = document.createElement("input");
@@ -6907,7 +7011,7 @@ function renderSettings(c: HTMLElement) {
     row.style.gap = "8px";
     row.style.padding = "4px 0";
     const lbl = document.createElement("label");
-    lbl.textContent = label;
+    lbl.textContent = tr(label);
     lbl.style.color = "var(--text)";
     lbl.style.flex = "1";
     const inp = document.createElement("input");
@@ -6944,7 +7048,7 @@ function renderSettings(c: HTMLElement) {
     row.style.gap = "8px";
     row.style.padding = "4px 0";
     const lbl = document.createElement("label");
-    lbl.textContent = "Font family";
+    lbl.textContent = tr("Font family");
     lbl.style.color = "var(--text)";
     lbl.style.flex = "1";
     const sel = document.createElement("select");
@@ -6991,6 +7095,159 @@ function renderSettings(c: HTMLElement) {
   makeTermCheckbox("Copy on select", "copyOnSelect");
   makeTermCheckbox("Right-click paste", "rightClickPaste");
   makeTermText("Default shell", "shellDefault");
+
+  const termSugTitle = document.createElement("div");
+  termSugTitle.className = "settings-section-title";
+  termSugTitle.textContent = tr("Terminal Suggestions");
+  c.appendChild(termSugTitle);
+
+  {
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.alignItems = "center";
+    row.style.gap = "8px";
+    row.style.padding = "4px 0";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!termSettings.suggestions;
+    const lbl = document.createElement("label");
+    lbl.textContent = tr("Show terminal suggestions");
+    lbl.style.color = "var(--text)";
+    cb.addEventListener("change", () => {
+      termSettings.suggestions = cb.checked;
+      saveTermSettings();
+      applyTermSettings();
+      if (!cb.checked) {
+        for (const t of terminals) closeTerminalSuggestions(t);
+      }
+    });
+    row.append(cb, lbl);
+    c.appendChild(row);
+  }
+
+  const termSugHint = document.createElement("label");
+  termSugHint.textContent = tr(
+    "Commands with passwords or tokens are not saved. Suggestions never run automatically.",
+  );
+  termSugHint.style.color = "var(--text-dim)";
+  termSugHint.style.fontSize = "12px";
+  termSugHint.style.display = "block";
+  termSugHint.style.margin = "4px 0";
+  c.appendChild(termSugHint);
+
+  const termSugList = document.createElement("div");
+  c.appendChild(termSugList);
+
+  const makeShellSelect = (value: TerminalSuggestionShell) => {
+    const sel = document.createElement("select");
+    sel.style.background = "var(--panel)";
+    sel.style.color = "var(--text)";
+    sel.style.border = "1px solid var(--border)";
+    sel.style.padding = "4px 6px";
+    for (const sh of TERM_SUGGESTION_SHELLS) {
+      const opt = document.createElement("option");
+      opt.value = sh;
+      opt.textContent = tr(TERM_SHELL_LABELS[sh]);
+      if (sh === value) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    return sel;
+  };
+  const makeSugInput = (
+    value: string,
+    placeholder: string,
+  ): HTMLInputElement => {
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = value;
+    inp.placeholder = tr(placeholder);
+    inp.spellcheck = false;
+    inp.style.flex = "1";
+    inp.style.minWidth = "120px";
+    inp.style.background = "var(--panel)";
+    inp.style.color = "var(--text)";
+    inp.style.border = "1px solid var(--border)";
+    inp.style.padding = "4px 6px";
+    return inp;
+  };
+
+  const renderTermSugList = () => {
+    termSugList.innerHTML = "";
+    if (termCustomSuggestions.length === 0) {
+      const empty = document.createElement("div");
+      empty.textContent = "No custom terminal suggestions.";
+      empty.style.color = "var(--text-dim)";
+      empty.style.fontSize = "12px";
+      empty.style.padding = "4px 0";
+      termSugList.appendChild(empty);
+    }
+    termCustomSuggestions.forEach((sug, idx) => {
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.gap = "6px";
+      row.style.alignItems = "center";
+      row.style.padding = "3px 0";
+      row.style.flexWrap = "wrap";
+      const cmdInput = makeSugInput(sug.command, "Command");
+      const shellSel = makeShellSelect(sug.shell);
+      const save = document.createElement("button");
+      save.textContent = "Save";
+      save.className = "tool-btn";
+      save.addEventListener("click", () => {
+        const cmd = cmdInput.value.trim();
+        if (!cmd) return;
+        if (isSensitiveTermCommand(cmd)) {
+          appAlert("Do not save commands with passwords or tokens.");
+          return;
+        }
+        termCustomSuggestions[idx] = {
+          command: cmd,
+          shell: shellSel.value as TerminalSuggestionShell,
+        };
+        saveTermCustomSuggestions();
+        renderTermSugList();
+      });
+      const del = document.createElement("button");
+      del.textContent = "Delete";
+      del.className = "tool-btn";
+      del.addEventListener("click", () => {
+        termCustomSuggestions.splice(idx, 1);
+        saveTermCustomSuggestions();
+        renderTermSugList();
+      });
+      row.append(cmdInput, shellSel, save, del);
+      termSugList.appendChild(row);
+    });
+
+    const addRow = document.createElement("div");
+    addRow.style.display = "flex";
+    addRow.style.gap = "6px";
+    addRow.style.alignItems = "center";
+    addRow.style.padding = "8px 0 4px";
+    addRow.style.flexWrap = "wrap";
+    const addInput = makeSugInput("", "New command");
+    const addShell = makeShellSelect("all");
+    const addBtn = document.createElement("button");
+    addBtn.textContent = "Add";
+    addBtn.className = "tool-btn";
+    addBtn.addEventListener("click", () => {
+      const cmd = addInput.value.trim();
+      if (!cmd) return;
+      if (isSensitiveTermCommand(cmd)) {
+        appAlert("Do not save commands with passwords or tokens.");
+        return;
+      }
+      termCustomSuggestions.push({
+        command: cmd,
+        shell: addShell.value as TerminalSuggestionShell,
+      });
+      saveTermCustomSuggestions();
+      renderTermSugList();
+    });
+    addRow.append(addInput, addShell, addBtn);
+    termSugList.appendChild(addRow);
+  };
+  renderTermSugList();
 }
 
 interface TermSession {
@@ -7005,6 +7262,25 @@ interface TermSession {
   oldFg: string;
   tab: HTMLButtonElement;
   container: HTMLElement;
+  // Shell-line mirror used by Tab completion.
+  pushed: boolean;
+  pushedLine: string;
+  completing: boolean;
+  completionTimer: number | null;
+  completionStart: { row: number; col: number } | null;
+  // Command suggestions.
+  shellKind: TerminalShellKind;
+  cwd: string | null;
+  suggestions: HTMLElement;
+  suggestionItems: TermSuggestionItem[];
+  suggestionIndex: number;
+  suggestionSelectedByArrow: boolean;
+  suggestionSeq: number;
+  suggestionTimer: number | null;
+  composing: boolean;
+  compositionBase: string | null;
+  pendingAccept: TermSuggestionItem | null;
+  pendingAcceptBase: string | null;
 }
 let terminals: TermSession[] = [];
 let activeTerminal: TermSession | null = null;
@@ -7028,6 +7304,14 @@ interface TermState {
   lines: Cell[][];
   cursor: { row: number; col: number };
   style: { fg: string; bg: string; bold: boolean };
+  savedCursor?: { row: number; col: number };
+  mainScreen?: {
+    lines: Cell[][];
+    cursor: { row: number; col: number };
+    style: { fg: string; bg: string; bold: boolean };
+    savedCursor?: { row: number; col: number };
+  } | null;
+  pending?: string;
 }
 function termDefaultFg(): string {
   const v = getComputedStyle(document.documentElement)
@@ -7067,6 +7351,8 @@ interface EditorSettings {
   lineNumbers: boolean;
   autoSave: boolean;
   autoCloseBrackets: boolean;
+  codeSuggestions: boolean;
+  customSuggestions: string;
   bracketColorization: boolean;
   highlightActiveLine: boolean;
   cursorBlink: boolean;
@@ -7091,6 +7377,8 @@ const defaultEditorSettings: EditorSettings = {
   lineNumbers: true,
   autoSave: false,
   autoCloseBrackets: true,
+  codeSuggestions: true,
+  customSuggestions: "",
   bracketColorization: true,
   highlightActiveLine: true,
   cursorBlink: true,
@@ -7143,6 +7431,7 @@ interface TermSettings {
   copyOnSelect: boolean;
   rightClickPaste: boolean;
   shellDefault: string;
+  suggestions: boolean;
 }
 const defaultTermSettings: TermSettings = {
   cursorBlink: true,
@@ -7153,6 +7442,7 @@ const defaultTermSettings: TermSettings = {
   copyOnSelect: false,
   rightClickPaste: true,
   shellDefault: "",
+  suggestions: true,
 };
 function loadTermSettings(): TermSettings {
   try {
@@ -7179,6 +7469,122 @@ function applyTermSettings() {
     );
   } catch {}
   if (termSettings.shellDefault) selectedShell = termSettings.shellDefault;
+}
+
+type TerminalShellKind =
+  | "pwsh"
+  | "powershell"
+  | "cmd"
+  | "bash"
+  | "zsh"
+  | "fish"
+  | "sh";
+type TerminalSuggestionShell = "all" | TerminalShellKind;
+interface TermCustomSuggestion {
+  command: string;
+  shell: TerminalSuggestionShell;
+}
+interface TermSuggestionItem {
+  value: string;
+  insert: string;
+  kind: "user" | "history" | "builtin" | "file";
+}
+const TERM_SUGGESTION_SHELLS: TerminalSuggestionShell[] = [
+  "all",
+  "pwsh",
+  "powershell",
+  "cmd",
+  "bash",
+  "zsh",
+  "fish",
+  "sh",
+];
+const TERM_SHELL_LABELS: Record<TerminalSuggestionShell, string> = {
+  all: "All shells",
+  pwsh: "pwsh",
+  powershell: "Windows PowerShell",
+  cmd: "cmd",
+  bash: "bash",
+  zsh: "zsh",
+  fish: "fish",
+  sh: "sh",
+};
+
+// Refuse to store commands that look like they carry secrets.
+function isSensitiveTermCommand(command: string): boolean {
+  const s = command.toLowerCase();
+  if (
+    /\b(password|passwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer|credential|credentials|sshpass)\b/.test(
+      s,
+    )
+  )
+    return true;
+  if (/--?(password|passwd|token|secret|api-key|apikey)\b/.test(s)) return true;
+  if (/\b(curl|wget)\b[^\n]*\s(-u|--user|--password|--token)\b/.test(s))
+    return true;
+  if (/\bnet\s+user\b/.test(s)) return true;
+  if (
+    /\b(setx|export|set)\b[^\n]*\b(password|passwd|token|secret|api[_-]?key)\b/.test(
+      s,
+    )
+  )
+    return true;
+  if (
+    /\b(mysql|psql|redis-cli|docker\s+login|npm\s+(login|adduser)|gh\s+auth)\b/.test(
+      s,
+    ) && /(-p|--password|--token|--with-token|login)/.test(s)
+  )
+    return true;
+  return false;
+}
+
+function isTermSuggestionShell(v: unknown): v is TerminalSuggestionShell {
+  return typeof v === "string" && TERM_SUGGESTION_SHELLS.includes(v as any);
+}
+
+function loadTermCustomSuggestions(): TermCustomSuggestion[] {
+  try {
+    const raw = localStorage.getItem("termCustomSuggestions");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const clean = parsed
+      .filter(
+        (x: any) =>
+          x &&
+          typeof x.command === "string" &&
+          x.command.trim() &&
+          isTermSuggestionShell(x.shell) &&
+          !isSensitiveTermCommand(x.command),
+      )
+      .map((x: any) => ({
+        command: x.command.trim(),
+        shell: x.shell as TerminalSuggestionShell,
+      }));
+    if (clean.length !== parsed.length) {
+      try {
+        localStorage.setItem("termCustomSuggestions", JSON.stringify(clean));
+      } catch {}
+    }
+    return clean;
+  } catch {
+    return [];
+  }
+}
+let termCustomSuggestions: TermCustomSuggestion[] = loadTermCustomSuggestions();
+function saveTermCustomSuggestions() {
+  termCustomSuggestions = termCustomSuggestions.filter(
+    (s) =>
+      s.command.trim() &&
+      isTermSuggestionShell(s.shell) &&
+      !isSensitiveTermCommand(s.command),
+  );
+  try {
+    localStorage.setItem(
+      "termCustomSuggestions",
+      JSON.stringify(termCustomSuggestions),
+    );
+  } catch {}
 }
 let histIdx = -1;
 
@@ -7242,111 +7648,418 @@ function handleSGR(params: string) {
   }
 }
 
+const TERM_TAB_WIDTH = 4;
+
+function termBlankCell(): Cell {
+  return {
+    ch: " ",
+    fg: termState.style.fg,
+    bg: termState.style.bg,
+    bold: false,
+  };
+}
+
+function saveTermCursor() {
+  termState.savedCursor = { ...termState.cursor };
+}
+
+function restoreTermCursor() {
+  if (!termState.savedCursor) return;
+  termState.cursor = { ...termState.savedCursor };
+  ensureRow(termState.cursor.row);
+}
+
+function enterAltScreen(saveCursor: boolean) {
+  if (!termState.mainScreen) {
+    if (saveCursor) saveTermCursor();
+    termState.mainScreen = {
+      lines: termState.lines,
+      cursor: { ...termState.cursor },
+      style: { ...termState.style },
+      savedCursor: termState.savedCursor
+        ? { ...termState.savedCursor }
+        : undefined,
+    };
+  }
+  termState.lines = [[]];
+  termState.cursor = { row: 0, col: 0 };
+}
+
+function leaveAltScreen(restoreCursor: boolean) {
+  const main = termState.mainScreen;
+  if (!main) {
+    termState.lines = [[]];
+    termState.cursor = { row: 0, col: 0 };
+    return;
+  }
+  termState.lines = main.lines;
+  termState.cursor = { ...main.cursor };
+  termState.style = { ...main.style };
+  termState.savedCursor = main.savedCursor
+    ? { ...main.savedCursor }
+    : undefined;
+  termState.mainScreen = null;
+  if (restoreCursor && termState.savedCursor) restoreTermCursor();
+}
+
+function resetTermScreen() {
+  termState.lines = [[]];
+  termState.cursor = { row: 0, col: 0 };
+  termState.style = { fg: termDefaultFg(), bg: "", bold: false };
+  termState.savedCursor = undefined;
+  termState.mainScreen = null;
+  termState.pending = "";
+}
+
+function eraseTermRange(row: number, start: number, end: number) {
+  ensureRow(row);
+  const line = termState.lines[row];
+  for (let c = Math.max(0, start); c < end && c < line.length; c++)
+    line[c] = termBlankCell();
+}
+
+function handleCsi(raw: string, final: string) {
+  let priv = "";
+  let body = raw;
+  if (body && "?<=>!".includes(body[0])) {
+    priv = body[0];
+    body = body.slice(1);
+  }
+  // Drop intermediate bytes such as spaces in "CSI 1 q".
+  body = body.replace(/[^\d;:-]/g, "");
+  const parts = body === "" ? [] : body.split(";");
+  const nums = parts.map((s) => {
+    const m = s.match(/^-?\d+/);
+    return m ? parseInt(m[0], 10) : 0;
+  });
+  const num = (idx: number, def: number) => {
+    const v = nums[idx];
+    return v === undefined || v === 0 ? def : v;
+  };
+  const at = (idx: number) => nums[idx] ?? 0;
+
+  if (priv === "?") {
+    if (final === "h" || final === "l") {
+      const on = final === "h";
+      for (const m of nums) {
+        if (m === 1049) {
+          if (on) enterAltScreen(true);
+          else leaveAltScreen(true);
+        } else if (m === 1047 || m === 47) {
+          if (on) enterAltScreen(false);
+          else leaveAltScreen(false);
+        } else if (m === 1048) {
+          if (on) saveTermCursor();
+          else restoreTermCursor();
+        }
+      }
+    }
+    return;
+  }
+  if (priv !== "") return;
+
+  if (final === "m") {
+    handleSGR(raw);
+    return;
+  }
+
+  const r = termState.cursor.row;
+  const c = termState.cursor.col;
+  switch (final) {
+    case "J": {
+      const n = at(0);
+      if (n === 2 || n === 3) {
+        termState.lines = [[]];
+        termState.cursor = { row: 0, col: 0 };
+      } else if (n === 1) {
+        for (let rr = 0; rr < r; rr++) termState.lines[rr] = [];
+        ensureRow(r);
+        const line = termState.lines[r];
+        for (let cc = 0; cc <= c && cc < line.length; cc++)
+          line[cc] = termBlankCell();
+      } else {
+        ensureRow(r);
+        const line = termState.lines[r];
+        for (let cc = c; cc < line.length; cc++) line[cc] = termBlankCell();
+        for (let rr = r + 1; rr < termState.lines.length; rr++)
+          termState.lines[rr] = [];
+      }
+      return;
+    }
+    case "K": {
+      const n = at(0);
+      ensureRow(r);
+      const line = termState.lines[r];
+      if (n === 0) eraseTermRange(r, c, line.length);
+      else if (n === 1) eraseTermRange(r, 0, c + 1);
+      else termState.lines[r] = [];
+      return;
+    }
+    case "H":
+    case "f": {
+      const row = Math.max(0, num(0, 1) - 1);
+      const col = Math.max(0, num(1, 1) - 1);
+      termState.cursor = { row, col };
+      ensureRow(row);
+      return;
+    }
+    case "A": {
+      termState.cursor.row = Math.max(0, r - num(0, 1));
+      ensureRow(termState.cursor.row);
+      return;
+    }
+    case "B": {
+      termState.cursor.row = r + num(0, 1);
+      ensureRow(termState.cursor.row);
+      return;
+    }
+    case "C": {
+      termState.cursor.col = c + num(0, 1);
+      return;
+    }
+    case "D": {
+      termState.cursor.col = Math.max(0, c - num(0, 1));
+      return;
+    }
+    case "E": {
+      termState.cursor.row = r + num(0, 1);
+      termState.cursor.col = 0;
+      ensureRow(termState.cursor.row);
+      return;
+    }
+    case "F": {
+      termState.cursor.row = Math.max(0, r - num(0, 1));
+      termState.cursor.col = 0;
+      ensureRow(termState.cursor.row);
+      return;
+    }
+    case "G":
+    case "`": {
+      termState.cursor.col = Math.max(0, num(0, 1) - 1);
+      return;
+    }
+    case "d": {
+      const row = Math.max(0, num(0, 1) - 1);
+      termState.cursor.row = row;
+      ensureRow(row);
+      return;
+    }
+    case "a": {
+      termState.cursor.col = c + num(0, 1);
+      return;
+    }
+    case "e": {
+      termState.cursor.row = r + num(0, 1);
+      ensureRow(termState.cursor.row);
+      return;
+    }
+    case "I": {
+      termState.cursor.col = c + num(0, 1) * TERM_TAB_WIDTH;
+      return;
+    }
+    case "Z": {
+      termState.cursor.col = Math.max(0, c - num(0, 1) * TERM_TAB_WIDTH);
+      return;
+    }
+    case "X": {
+      const n = num(0, 1);
+      ensureRow(r);
+      ensureCol(r, c + n - 1);
+      eraseTermRange(r, c, c + n);
+      return;
+    }
+    case "P": {
+      const n = num(0, 1);
+      ensureRow(r);
+      const line = termState.lines[r];
+      if (c < line.length) line.splice(c, n);
+      return;
+    }
+    case "@": {
+      const n = num(0, 1);
+      ensureRow(r);
+      ensureCol(r, c);
+      termState.lines[r].splice(
+        c,
+        0,
+        ...Array.from({ length: n }, () => termBlankCell()),
+      );
+      return;
+    }
+    case "L": {
+      const n = num(0, 1);
+      ensureRow(r);
+      const blanks = Array.from({ length: n }, () => [] as Cell[]);
+      termState.lines.splice(r, 0, ...blanks);
+      return;
+    }
+    case "M": {
+      const n = num(0, 1);
+      ensureRow(r);
+      termState.lines.splice(r, n);
+      ensureRow(r);
+      return;
+    }
+    case "S": {
+      const n = num(0, 1);
+      for (let k = 0; k < n; k++) {
+        termState.lines.shift();
+        termState.lines.push([]);
+      }
+      if (termState.lines.length === 0) termState.lines = [[]];
+      return;
+    }
+    case "T": {
+      const n = num(0, 1);
+      const keep = termState.lines.length;
+      for (let k = 0; k < n; k++) termState.lines.unshift([]);
+      if (keep > 0) termState.lines.length = keep;
+      else termState.lines = [[]];
+      return;
+    }
+    case "s": {
+      saveTermCursor();
+      return;
+    }
+    case "u": {
+      restoreTermCursor();
+      return;
+    }
+    case "r":
+      // Scroll regions are not needed for this DOM terminal.
+      return;
+    default:
+      return;
+  }
+}
+
 function processOutput(data: string) {
+  const chars = Array.from((termState.pending || "") + data);
+  termState.pending = "";
   let i = 0;
-  const chars = Array.from(data);
   while (i < chars.length) {
     const ch = chars[i];
     if (ch === "\u001b") {
-      // ESC sequence
-      if (chars[i + 1] === "[") {
-        // CSI
+      if (i + 1 >= chars.length) {
+        termState.pending = chars.slice(i).join("");
+        break;
+      }
+      const next = chars[i + 1];
+      if (next === "[") {
         let j = i + 2;
-        let params = "";
-        while (j < chars.length && /[0-9;?]/.test(chars[j])) {
-          params += chars[j];
+        let raw = "";
+        while (j < chars.length) {
+          const code = chars[j].charCodeAt(0);
+          if (code >= 0x40 && code <= 0x7e) break;
+          raw += chars[j];
           j++;
         }
-        const final = chars[j] || "";
-        j++;
-        if (final === "m") {
-          handleSGR(params);
-        } else if (final === "J") {
-          const n = params === "" ? 0 : parseInt(params, 10);
-          if (n === 2 || n === 3) {
-            termState.lines = [[]];
-            termState.cursor = { row: 0, col: 0 };
-          } else if (n === 0) {
-            // erase from cursor to end of screen
-            const r = termState.cursor.row;
-            ensureRow(r);
-            termState.lines[r] = termState.lines[r].slice(
-              0,
-              termState.cursor.col,
-            );
-            for (let rr = r + 1; rr < termState.lines.length; rr++)
-              termState.lines[rr] = [];
-          }
-        } else if (final === "K") {
-          const n = params === "" ? 0 : parseInt(params, 10);
-          ensureRow(termState.cursor.row);
-          const line = termState.lines[termState.cursor.row];
-          if (n === 0) {
-            termState.lines[termState.cursor.row] = line.slice(
-              0,
-              termState.cursor.col,
-            );
-          } else if (n === 1) {
-            for (let c = 0; c < termState.cursor.col && c < line.length; c++)
-              line[c] = {
-                ch: " ",
-                fg: termState.style.fg,
-                bg: "",
-                bold: false,
-              };
-          } else if (n === 2) {
-            termState.lines[termState.cursor.row] = [];
-          }
-        } else if (final === "H" || final === "f") {
-          const parts = params.split(";");
-          const r = (parts[0] ? parseInt(parts[0], 10) : 1) - 1;
-          const c = (parts[1] ? parseInt(parts[1], 10) : 1) - 1;
-          termState.cursor.row = Math.max(0, r);
-          termState.cursor.col = Math.max(0, c);
-          ensureRow(termState.cursor.row);
-        } else if (final === "A") {
-          const n = params === "" ? 1 : parseInt(params, 10);
-          termState.cursor.row = Math.max(0, termState.cursor.row - n);
-          ensureRow(termState.cursor.row);
-        } else if (final === "B") {
-          const n = params === "" ? 1 : parseInt(params, 10);
-          termState.cursor.row += n;
-          ensureRow(termState.cursor.row);
-        } else if (final === "C") {
-          const n = params === "" ? 1 : parseInt(params, 10);
-          termState.cursor.col += n;
-        } else if (final === "D") {
-          const n = params === "" ? 1 : parseInt(params, 10);
-          termState.cursor.col = Math.max(0, termState.cursor.col - n);
-        } else if (final === "G") {
-          const n = params === "" ? 1 : parseInt(params, 10);
-          termState.cursor.col = Math.max(0, n - 1);
-        } else if (final === "d") {
-          const n = params === "" ? 1 : parseInt(params, 10);
-          termState.cursor.row = Math.max(0, n - 1);
-          ensureRow(termState.cursor.row);
+        if (j >= chars.length) {
+          termState.pending = chars.slice(i).join("");
+          break;
         }
-        // ignore others
-        i = j;
+        handleCsi(raw, chars[j]);
+        i = j + 1;
         continue;
-      } else if (chars[i + 1] === "]") {
-        // OSC: until BEL or ESC \
+      }
+      if (next === "]") {
         let j = i + 2;
-        while (j < chars.length && chars[j] !== "\u0007") {
-          if (chars[j] === "\u001b" && chars[j + 1] === "\\") {
+        let found = false;
+        while (j < chars.length) {
+          if (chars[j] === "\u0007") {
+            j++;
+            found = true;
+            break;
+          }
+          if (
+            chars[j] === "\u001b" &&
+            j + 1 < chars.length &&
+            chars[j + 1] === "\\"
+          ) {
             j += 2;
+            found = true;
             break;
           }
           j++;
         }
-        if (chars[j] === "\u0007") j++;
+        if (!found) {
+          termState.pending = chars.slice(i).join("");
+          break;
+        }
         i = j;
         continue;
-      } else {
-        // other ESC: skip next char
+      }
+      if ("PX^_".includes(next)) {
+        let j = i + 2;
+        let found = false;
+        while (j < chars.length) {
+          if (chars[j] === "\u0007") {
+            j++;
+            found = true;
+            break;
+          }
+          if (
+            chars[j] === "\u001b" &&
+            j + 1 < chars.length &&
+            chars[j + 1] === "\\"
+          ) {
+            j += 2;
+            found = true;
+            break;
+          }
+          j++;
+        }
+        if (!found) {
+          termState.pending = chars.slice(i).join("");
+          break;
+        }
+        i = j;
+        continue;
+      }
+      if ("()*+#%".includes(next)) {
+        if (i + 2 >= chars.length) {
+          termState.pending = chars.slice(i).join("");
+          break;
+        }
+        i += 3;
+        continue;
+      }
+      if (next === "7") {
+        saveTermCursor();
         i += 2;
         continue;
       }
+      if (next === "8") {
+        restoreTermCursor();
+        i += 2;
+        continue;
+      }
+      if (next === "c") {
+        resetTermScreen();
+        i += 2;
+        continue;
+      }
+      if (next === "D") {
+        termState.cursor.row++;
+        ensureRow(termState.cursor.row);
+        i += 2;
+        continue;
+      }
+      if (next === "E") {
+        termState.cursor.row++;
+        termState.cursor.col = 0;
+        ensureRow(termState.cursor.row);
+        i += 2;
+        continue;
+      }
+      if (next === "M") {
+        termState.cursor.row = Math.max(0, termState.cursor.row - 1);
+        ensureRow(termState.cursor.row);
+        i += 2;
+        continue;
+      }
+      i += 2;
+      continue;
     }
     if (ch === "\r") {
       termState.cursor.col = 0;
@@ -7367,7 +8080,8 @@ function processOutput(data: string) {
       continue;
     }
     if (ch === "\t") {
-      termState.cursor.col += 4;
+      termState.cursor.col =
+        Math.floor(termState.cursor.col / TERM_TAB_WIDTH + 1) * TERM_TAB_WIDTH;
       i++;
       continue;
     }
@@ -7388,6 +8102,11 @@ function processOutput(data: string) {
       i++;
       continue;
     }
+    const code = ch.codePointAt(0) || 0;
+    if (code < 0x20 || code === 0x7f) {
+      i++;
+      continue;
+    }
     // printable
     ensureRow(termState.cursor.row);
     ensureCol(termState.cursor.row, termState.cursor.col);
@@ -7401,6 +8120,8 @@ function processOutput(data: string) {
     termState.cursor.col++;
     i++;
   }
+  if (termState.pending && termState.pending.length > 4096)
+    termState.pending = "";
   if (
     termSettings.scrollback > 0 &&
     termState.lines.length > termSettings.scrollback
@@ -7412,17 +8133,24 @@ function processOutput(data: string) {
   renderTerminal();
 }
 
+function isTermClusterContinuation(ch: string): boolean {
+  return /[\p{M}\u200B-\u200D\uFE00-\uFE0F]/u.test(ch);
+}
+
+function isTermClusterJoiner(ch: string): boolean {
+  return ch === "\u1039" || ch === "\u200D";
+}
+
 function renderTerminal() {
   if (!termOutput) return;
   termOutput.innerHTML = "";
   for (const line of termState.lines) {
     const div = document.createElement("div");
     div.className = "term-line";
-    // group consecutive cells with same style
     let run = "";
     let curStyle: { fg: string; bg: string; bold: boolean } | null = null;
+    let prevCh = "";
     const flush = () => {
-      if (run === "" && curStyle === null) return;
       if (run === "") {
         curStyle = null;
         return;
@@ -7438,19 +8166,27 @@ function renderTerminal() {
       run = "";
     };
     for (const cell of line) {
+      const ch = cell.ch === "" ? " " : cell.ch;
       const cs = { fg: cell.fg, bg: cell.bg, bold: cell.bold };
+      // Keep a base character and its marks in the same text node.
+      // A style change must not split a Myanmar syllable cluster.
+      const keepCluster =
+        run !== "" &&
+        (isTermClusterContinuation(ch) || isTermClusterJoiner(prevCh));
       if (
-        !curStyle ||
-        curStyle.fg !== cs.fg ||
-        curStyle.bg !== cs.bg ||
-        curStyle.bold !== cs.bold
+        !keepCluster &&
+        (!curStyle ||
+          curStyle.fg !== cs.fg ||
+          curStyle.bg !== cs.bg ||
+          curStyle.bold !== cs.bold)
       ) {
         flush();
         curStyle = cs;
       }
-      run += cell.ch === "" ? " " : cell.ch;
+      if (!curStyle) curStyle = cs;
+      run += ch;
+      prevCh = ch;
     }
-    // trim trailing spaces in run? keep for overwrite accuracy; render as-is
     flush();
     if (div.childNodes.length === 0) div.innerHTML = "&nbsp;";
     termOutput.appendChild(div);
@@ -7458,7 +8194,6 @@ function renderTerminal() {
   fitTerminalCanvas();
   termOutput.scrollTop = termOutput.scrollHeight;
 }
-
 // Recolor the default terminal text when the theme changes
 function syncTerminalTheme() {
   const newFg = termDefaultFg();
@@ -7476,16 +8211,688 @@ function syncTerminalTheme() {
 
 let selectedShell: string | null = null;
 
+// Control keys that can be typed or clicked in the terminal.
+const TERM_KEYS = [
+  { label: "^C", ctrl: "c", data: "\u0003", title: "Interrupt (Ctrl+C)" },
+  { label: "^D", ctrl: "d", data: "\u0004", title: "End of input (Ctrl+D)" },
+  {
+    label: "^Z",
+    ctrl: "z",
+    data: "\u001a",
+    title: "Suspend, or end of input on Windows (Ctrl+Z)",
+  },
+  { label: "^L", ctrl: "l", data: "\u000c", title: "Clear screen (Ctrl+L)" },
+  { label: "Esc", ctrl: "", data: "\u001b", title: "Escape" },
+];
+
+const TERM_BUILTINS: Record<TerminalShellKind, string[]> = {
+  pwsh: [
+    "Get-ChildItem",
+    "Get-Content",
+    "Set-Location",
+    "Get-Location",
+    "Get-Process",
+    "Get-Command",
+    "Copy-Item",
+    "Move-Item",
+    "Remove-Item",
+    "New-Item",
+    "Test-Path",
+    "Select-String",
+    "Invoke-WebRequest",
+    "Start-Process",
+    "Write-Output",
+    "Get-Help",
+    "Clear-Host",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "npm install",
+    "npm run",
+    "cargo build",
+    "cargo run",
+    "akk run",
+    "akk build",
+  ],
+  powershell: [
+    "Get-ChildItem",
+    "Get-Content",
+    "Set-Location",
+    "Get-Location",
+    "Get-Process",
+    "Get-Command",
+    "Copy-Item",
+    "Move-Item",
+    "Remove-Item",
+    "New-Item",
+    "Test-Path",
+    "Select-String",
+    "Invoke-WebRequest",
+    "Start-Process",
+    "Write-Output",
+    "Get-Help",
+    "Clear-Host",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "npm install",
+    "npm run",
+    "cargo build",
+    "cargo run",
+    "akk run",
+    "akk build",
+  ],
+  cmd: [
+    "dir",
+    "cd",
+    "cls",
+    "copy",
+    "move",
+    "del",
+    "mkdir",
+    "rmdir",
+    "type",
+    "echo",
+    "set",
+    "where",
+    "tasklist",
+    "taskkill",
+    "ipconfig",
+    "ping",
+    "netstat",
+    "chcp",
+    "start",
+    "call",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "npm install",
+    "npm run",
+    "cargo build",
+    "cargo run",
+    "akk run",
+    "akk build",
+  ],
+  bash: [
+    "ls",
+    "cd",
+    "pwd",
+    "cat",
+    "grep",
+    "find",
+    "chmod",
+    "chown",
+    "cp",
+    "mv",
+    "rm",
+    "mkdir",
+    "rmdir",
+    "touch",
+    "echo",
+    "export",
+    "source",
+    "alias",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "npm install",
+    "npm run",
+    "cargo build",
+    "cargo run",
+    "akk run",
+    "akk build",
+  ],
+  zsh: [
+    "ls",
+    "cd",
+    "pwd",
+    "cat",
+    "grep",
+    "find",
+    "chmod",
+    "chown",
+    "cp",
+    "mv",
+    "rm",
+    "mkdir",
+    "rmdir",
+    "touch",
+    "echo",
+    "export",
+    "source",
+    "alias",
+    "autoload",
+    "compinit",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "npm install",
+    "npm run",
+    "cargo build",
+    "cargo run",
+    "akk run",
+    "akk build",
+  ],
+  fish: [
+    "ls",
+    "cd",
+    "pwd",
+    "cat",
+    "grep",
+    "find",
+    "chmod",
+    "cp",
+    "mv",
+    "rm",
+    "mkdir",
+    "rmdir",
+    "touch",
+    "echo",
+    "set",
+    "source",
+    "functions",
+    "abbr",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "npm install",
+    "npm run",
+    "cargo build",
+    "cargo run",
+    "akk run",
+    "akk build",
+  ],
+  sh: [
+    "ls",
+    "cd",
+    "pwd",
+    "cat",
+    "grep",
+    "find",
+    "chmod",
+    "cp",
+    "mv",
+    "rm",
+    "mkdir",
+    "rmdir",
+    "touch",
+    "echo",
+    "export",
+    "source",
+    "read",
+    "test",
+    "printf",
+    "sed",
+    "awk",
+    "git status",
+    "git add",
+    "git commit",
+    "git push",
+    "git pull",
+    "akk run",
+    "akk build",
+  ],
+};
+
+function detectTerminalShellKind(name: string): TerminalShellKind {
+  const n =
+    name
+      .toLowerCase()
+      .replace(/\\/g, "/")
+      .split("/")
+      .pop() || name.toLowerCase();
+  if (n.includes("pwsh")) return "pwsh";
+  if (n.includes("powershell")) return "powershell";
+  if (n.includes("cmd")) return "cmd";
+  if (n.includes("zsh")) return "zsh";
+  if (n.includes("fish")) return "fish";
+  if (n.includes("bash")) return "bash";
+  return "sh";
+}
+
+function quoteTerminalPath(kind: TerminalShellKind, path: string): string {
+  if (!/[\s'"]/.test(path)) return path;
+  if (kind === "pwsh" || kind === "powershell")
+    return "'" + path.replace(/'/g, "''") + "'";
+  if (kind === "cmd") return '"' + path.replace(/"/g, '""') + '"';
+  if (kind === "fish")
+    return "'" + path.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+  return "'" + path.replace(/'/g, "'\\''") + "'";
+}
+
+function normalizeTermPath(p: string): string {
+  let s = p.trim().replace(/^["']|["']$/g, "");
+  s = s.replace(/\\/g, "/");
+  const drive = /^[A-Za-z]:/.test(s) ? s.slice(0, 2) : "";
+  if (drive) s = s.slice(2);
+  const absolute = s.startsWith("/");
+  const parts: string[] = [];
+  for (const part of s.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length) parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  if (drive) return drive + "/" + parts.join("/");
+  const out = (absolute ? "/" : "") + parts.join("/");
+  return out || (absolute ? "/" : "");
+}
+
+function resolveTermPath(cwd: string | null, arg: string): string | null {
+  let p = arg.trim();
+  if (
+    (p.startsWith('"') && p.endsWith('"')) ||
+    (p.startsWith("'") && p.endsWith("'"))
+  )
+    p = p.slice(1, -1);
+  if (!p || p === "-" || p.startsWith("~")) return null;
+  if (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\\\"))
+    return normalizeTermPath(p);
+  if (!cwd) return null;
+  return normalizeTermPath(cwd.replace(/[\\/]+$/, "") + "/" + p);
+}
+
+function trackTerminalCd(sess: TermSession, command: string) {
+  const trimmed = command.trim();
+  if (!trimmed) return;
+  let m: RegExpMatchArray | null = null;
+  if (sess.shellKind === "cmd")
+    m = trimmed.match(/^(?:cd|chdir)(?:\s+\/d)?(?:\s+(.*))?$/i);
+  else if (sess.shellKind === "pwsh" || sess.shellKind === "powershell")
+    m = trimmed.match(/^(?:cd|sl|set-location)(?:\s+(.*))?$/i);
+  else m = trimmed.match(/^cd(?:\s+(.*))?$/);
+  if (!m) return;
+  let arg = (m[1] || "").trim();
+  if (!arg) {
+    if (sess.shellKind === "cmd") return;
+    sess.cwd = null;
+    return;
+  }
+  if (sess.shellKind === "pwsh" || sess.shellKind === "powershell") {
+    arg = arg.replace(/^-(?:path|literalpath)\s+/i, "").trim();
+    if (!arg) return;
+  }
+  if (/[;&|]/.test(arg) && !/^["'].*[;&|].*["']$/.test(arg)) return;
+  sess.cwd = resolveTermPath(sess.cwd, arg);
+}
+
+interface TermDirEntry {
+  name: string;
+  isDirectory: boolean;
+}
+async function readTermDirectory(dir: string): Promise<TermDirEntry[]> {
+  try {
+    const entries = await readDir(dir);
+    return (entries as any[])
+      .filter((e) => e && typeof e.name === "string")
+      .map((e) => ({ name: e.name, isDirectory: !!e.isDirectory }));
+  } catch {
+    return [];
+  }
+}
+
+function closeTerminalSuggestions(sess: TermSession) {
+  sess.suggestionItems = [];
+  sess.suggestionIndex = 0;
+  sess.suggestionSelectedByArrow = false;
+  sess.suggestions.style.display = "none";
+  sess.suggestions.innerHTML = "";
+}
+
+function terminalSuggestionsOpen(sess: TermSession): boolean {
+  return (
+    sess.suggestionItems.length > 0 &&
+    sess.suggestions.style.display !== "none"
+  );
+}
+
+function renderTerminalSuggestions(sess: TermSession) {
+  const box = sess.suggestions;
+  box.innerHTML = "";
+  if (!termSettings.suggestions || sess.suggestionItems.length === 0) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "block";
+  if (sess.suggestionIndex >= sess.suggestionItems.length)
+    sess.suggestionIndex = 0;
+  sess.suggestionItems.forEach((item, idx) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className =
+      "term-suggestion" + (idx === sess.suggestionIndex ? " active" : "");
+    row.title = item.kind;
+    row.textContent = item.value;
+    row.addEventListener("mousedown", (e) => e.preventDefault());
+    row.addEventListener("click", () => {
+      acceptTerminalSuggestionSafe(sess, item);
+      try {
+        sess.input.focus();
+      } catch {}
+    });
+    box.appendChild(row);
+  });
+  const active = box.children[sess.suggestionIndex] as HTMLElement | undefined;
+  if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+async function buildTerminalSuggestions(sess: TermSession) {
+  const seq = ++sess.suggestionSeq;
+  const raw = sess.input.value;
+  if (!termSettings.suggestions || !raw.trim()) {
+    closeTerminalSuggestions(sess);
+    return;
+  }
+  const items: TermSuggestionItem[] = [];
+  const seen = new Set<string>();
+  const add = (
+    value: string,
+    insert: string,
+    kind: TermSuggestionItem["kind"],
+  ) => {
+    const key = kind + ":" + insert;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push({ value, insert, kind });
+  };
+  const whole = raw.trim();
+  const wholeLower = whole.toLowerCase();
+  for (const sug of termCustomSuggestions) {
+    if (sug.shell !== "all" && sug.shell !== sess.shellKind) continue;
+    if (sug.command.toLowerCase().startsWith(wholeLower))
+      add(sug.command, sug.command, "user");
+  }
+  for (const h of sess.history) {
+    if (h.toLowerCase().startsWith(wholeLower)) add(h, h, "history");
+  }
+  for (const b of TERM_BUILTINS[sess.shellKind] || []) {
+    if (b.toLowerCase().startsWith(wholeLower)) add(b, b, "builtin");
+  }
+  const tokenMatch = raw.match(/(\S*)$/);
+  const token = (tokenMatch ? tokenMatch[1] : "").replace(/^["']|["']$/g, "");
+  if (sess.cwd) {
+    let dir = sess.cwd;
+    let dirPrefix = "";
+    let base = token;
+    const sepIdx = Math.max(token.lastIndexOf("/"), token.lastIndexOf("\\"));
+    if (sepIdx >= 0) {
+      dirPrefix = token.slice(0, sepIdx + 1);
+      base = token.slice(sepIdx + 1);
+      const sub = resolveTermPath(sess.cwd, dirPrefix || ".");
+      if (sub) dir = sub;
+    }
+    const entries = await readTermDirectory(dir);
+    const baseLower = base.toLowerCase();
+    for (const e of entries) {
+      if (!e.name.toLowerCase().startsWith(baseLower)) continue;
+      const rel = dirPrefix + e.name;
+      const quoted = quoteTerminalPath(sess.shellKind, rel);
+      add(quoted, quoted, "file");
+    }
+  }
+  if (seq !== sess.suggestionSeq) return;
+  sess.suggestionItems = items.slice(0, 12);
+  sess.suggestionIndex = 0;
+  sess.suggestionSelectedByArrow = false;
+  renderTerminalSuggestions(sess);
+}
+
+function scheduleTerminalSuggestions(sess: TermSession) {
+  if (sess.suggestionTimer !== null) clearTimeout(sess.suggestionTimer);
+  sess.suggestionTimer = window.setTimeout(() => {
+    sess.suggestionTimer = null;
+    void buildTerminalSuggestions(sess);
+  }, 80);
+}
+
+function applyTerminalSuggestionValue(
+  sess: TermSession,
+  item: TermSuggestionItem,
+  baseValue?: string,
+) {
+  const current = baseValue ?? sess.input.value;
+  let next: string;
+  if (item.kind === "file") {
+    const m = current.match(/(\S*)$/);
+    const token = m ? m[1] : "";
+    const prefix = current.slice(0, current.length - token.length);
+    next = prefix + item.insert;
+  } else {
+    next = item.insert;
+  }
+  sess.input.value = next;
+  const end = next.length;
+  try {
+    sess.input.setSelectionRange(end, end);
+  } catch {}
+  sess.composing = false;
+  sess.compositionBase = null;
+  sess.pendingAccept = null;
+  sess.pendingAcceptBase = null;
+  if (sess.suggestionTimer !== null) {
+    clearTimeout(sess.suggestionTimer);
+    sess.suggestionTimer = null;
+  }
+  sess.suggestionSeq++;
+  closeTerminalSuggestions(sess);
+}
+
+function acceptTerminalSuggestionSafe(
+  sess: TermSession,
+  item: TermSuggestionItem,
+  baseValue?: string,
+) {
+  if (sess.composing) {
+    const base = sess.compositionBase ?? sess.input.value;
+    sess.pendingAccept = item;
+    sess.pendingAcceptBase = baseValue ?? base;
+    try {
+      sess.input.blur();
+    } catch {}
+    window.setTimeout(() => {
+      if (sess.pendingAccept !== item) return;
+      const b = sess.pendingAcceptBase ?? base;
+      sess.pendingAccept = null;
+      sess.pendingAcceptBase = null;
+      sess.composing = false;
+      sess.compositionBase = null;
+      applyTerminalSuggestionValue(sess, item, b);
+      try {
+        sess.input.focus();
+      } catch {}
+    }, 0);
+    return;
+  }
+  applyTerminalSuggestionValue(sess, item, baseValue);
+}
+
+function moveTerminalSuggestion(sess: TermSession, delta: number) {
+  const n = sess.suggestionItems.length;
+  if (!n) return;
+  sess.suggestionIndex = (sess.suggestionIndex + delta + n) % n;
+  sess.suggestionSelectedByArrow = true;
+  renderTerminalSuggestions(sess);
+}
+
+function termErasePushedLine(sess: TermSession) {
+  if (!sess.pushed) return Promise.resolve();
+  const n = Array.from(sess.pushedLine).length;
+  sess.pushed = false;
+  sess.pushedLine = "";
+  if (n <= 0) return Promise.resolve();
+  return invoke("pty_write", {
+    id: sess.id,
+    data: "\b \b".repeat(n),
+  }).catch(() => {});
+}
+
+function finishTabCompletion(sess: TermSession) {
+  if (sess.completionTimer !== null) {
+    clearTimeout(sess.completionTimer);
+    sess.completionTimer = null;
+  }
+  if (!sess.completing) return;
+  sess.completing = false;
+  const start = sess.completionStart;
+  sess.completionStart = null;
+  if (!start) return;
+  const state = sess.state;
+  const row = start.row;
+  const first = state.lines[row] || [];
+  let text = first
+    .slice(start.col)
+    .map((cell) => cell.ch || " ")
+    .join("");
+  const lastRow = Math.max(row, state.cursor.row);
+  for (let r = row + 1; r <= lastRow; r++) {
+    const line = state.lines[r] || [];
+    text += "\n" + line.map((cell) => cell.ch || " ").join("");
+  }
+  text = text.replace(/[ \t]+$/g, "");
+  if (text) {
+    sess.input.value = text;
+    const end = text.length;
+    try {
+      sess.input.setSelectionRange(end, end);
+    } catch {}
+  }
+  sess.pushed = true;
+  sess.pushedLine = sess.input.value;
+}
+
+async function requestTabCompletion(sess: TermSession) {
+  if (sess.completing) return;
+  const oldLength = sess.pushed
+    ? Array.from(sess.pushedLine).length
+    : 0;
+  sess.completionStart = {
+    row: sess.state.cursor.row,
+    col: Math.max(0, sess.state.cursor.col - oldLength),
+  };
+  sess.completing = true;
+  if (sess.pushed) await termErasePushedLine(sess);
+  const typed = sess.input.value;
+  try {
+    await invoke("pty_write", { id: sess.id, data: typed + "\t" });
+  } catch {
+    sess.completing = false;
+    sess.completionStart = null;
+    return;
+  }
+  sess.completionTimer = window.setTimeout(
+    () => finishTabCompletion(sess),
+    400,
+  );
+}
+
+function sendTermKey(sess: TermSession, key: (typeof TERM_KEYS)[number]) {
+  closeTerminalSuggestions(sess);
+  if (key.label === "^C") {
+    sess.pushed = false;
+    sess.pushedLine = "";
+    sess.composing = false;
+    sess.compositionBase = null;
+    void invoke("pty_write", { id: sess.id, data: key.data });
+    sess.input.value = "";
+    return;
+  }
+  if (key.label === "Esc") {
+    const had = sess.pushed;
+    const oldLine = sess.pushedLine;
+    sess.pushed = false;
+    sess.pushedLine = "";
+    sess.composing = false;
+    sess.compositionBase = null;
+    sess.input.value = "";
+    if (had) {
+      const n = Array.from(oldLine).length;
+      void (async () => {
+        if (n > 0)
+          await invoke("pty_write", {
+            id: sess.id,
+            data: "\b \b".repeat(n),
+          });
+        await invoke("pty_write", { id: sess.id, data: key.data });
+      })().catch(() => {});
+    } else {
+      void invoke("pty_write", { id: sess.id, data: key.data });
+    }
+    return;
+  }
+  void invoke("pty_write", { id: sess.id, data: key.data });
+}
+
 // Every terminal has its own input box, so each one needs its own key handler.
 function handleTerminalKey(sess: TermSession, e: KeyboardEvent) {
   const input = sess.input;
-  const send = (data: string) =>
-    void invoke("pty_write", { id: sess.id, data });
+  if (sess.composing || e.isComposing) {
+    if (
+      e.key === "Enter" ||
+      e.key === "Escape" ||
+      e.key === "ArrowUp" ||
+      e.key === "ArrowDown"
+    )
+      return;
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (terminalSuggestionsOpen(sess)) {
+        const item =
+          sess.suggestionItems[sess.suggestionIndex] ||
+          sess.suggestionItems[0];
+        if (item) acceptTerminalSuggestionSafe(sess, item);
+      }
+      return;
+    }
+  }
   if (e.key === "Enter") {
-    const val = input.value;
+    e.preventDefault();
+    if (sess.completing) return;
+    let val = input.value;
+    if (terminalSuggestionsOpen(sess) && sess.suggestionSelectedByArrow) {
+      const item =
+        sess.suggestionItems[sess.suggestionIndex] || sess.suggestionItems[0];
+      if (item) {
+        applyTerminalSuggestionValue(sess, item);
+        val = input.value;
+      }
+    }
+    closeTerminalSuggestions(sess);
+    trackTerminalCd(sess, val);
     sess.history.unshift(val);
     sess.histIdx = -1;
-    send(val + "\r");
+    const wasPushed = sess.pushed;
+    const oldLine = sess.pushedLine;
+    sess.pushed = false;
+    sess.pushedLine = "";
+    void (async () => {
+      if (wasPushed && val === oldLine) {
+        await invoke("pty_write", { id: sess.id, data: "\r" });
+      } else if (wasPushed) {
+        const n = Array.from(oldLine).length;
+        if (n > 0)
+          await invoke("pty_write", {
+            id: sess.id,
+            data: "\b \b".repeat(n),
+          });
+        await invoke("pty_write", { id: sess.id, data: val + "\r" });
+      } else {
+        await invoke("pty_write", { id: sess.id, data: val + "\r" });
+      }
+    })().catch(() => {});
     input.value = "";
     const cmd = val.trim().toLowerCase();
     if (cmd === "exit") {
@@ -7497,21 +8904,61 @@ function handleTerminalKey(sess: TermSession, e: KeyboardEvent) {
       clearSuppressUntil = Date.now() + 500;
       sess.state.lines = [[]];
       sess.state.cursor = { row: 0, col: 0 };
+      sess.state.pending = "";
       termState = sess.state;
       renderTerminal();
       fitTerminalCanvas();
       sess.output.scrollTop = 0;
     }
+  } else if (e.key === "Tab") {
     e.preventDefault();
-  } else if (e.key === "c" && (e.ctrlKey || e.metaKey)) {
-    send("\u0003");
+    if (terminalSuggestionsOpen(sess)) {
+      const item =
+        sess.suggestionItems[sess.suggestionIndex] ||
+        sess.suggestionItems[0];
+      if (item) {
+        acceptTerminalSuggestionSafe(sess, item);
+        return;
+      }
+    }
+    void requestTabCompletion(sess);
+  } else if (e.key === "Escape" && terminalSuggestionsOpen(sess)) {
     e.preventDefault();
+    e.stopPropagation();
+    closeTerminalSuggestions(sess);
+  } else if (e.key === "Escape" || (e.ctrlKey && !e.altKey && !e.shiftKey)) {
+    // e.code keeps the shortcuts working while a Myanmar keyboard is active.
+    const letter = e.code.startsWith("Key")
+      ? e.code.slice(3).toLowerCase()
+      : "";
+    const key = TERM_KEYS.find((k) =>
+      e.key === "Escape" ? k.label === "Esc" : k.ctrl === letter,
+    );
+    if (!key) return;
+    // Leave Ctrl+C as Copy when text is selected.
+    const selected =
+      input.selectionStart !== input.selectionEnd ||
+      !!window.getSelection()?.toString();
+    if (key.ctrl === "c" && selected) return;
+    sendTermKey(sess, key);
+    e.preventDefault();
+    e.stopPropagation();
   } else if (e.key === "ArrowUp") {
+    if (terminalSuggestionsOpen(sess)) {
+      e.preventDefault();
+      moveTerminalSuggestion(sess, -1);
+      return;
+    }
     if (sess.history.length === 0) return;
     if (sess.histIdx < sess.history.length - 1) sess.histIdx++;
     input.value = sess.history[sess.histIdx] || "";
     e.preventDefault();
   } else if (e.key === "ArrowDown") {
+    if (terminalSuggestionsOpen(sess)) {
+      e.preventDefault();
+      moveTerminalSuggestion(sess, 1);
+      return;
+    }
     if (sess.histIdx > 0) {
       sess.histIdx--;
       input.value = sess.history[sess.histIdx] || "";
@@ -7538,11 +8985,16 @@ function createTerminalSession() {
   prompt.textContent = "›";
   const input = document.createElement("input");
   input.type = "text";
-  input.placeholder = "Type a command and press Enter";
+  input.placeholder = tr("Type a command and press Enter");
   input.autocomplete = "off";
   input.spellcheck = false;
   inputRow.append(prompt, input);
-  container.append(output, inputRow);
+  const keyRow = document.createElement("div");
+  keyRow.style.cssText = "display:flex;gap:6px;padding:4px 12px;flex:none";
+  const suggestions = document.createElement("div");
+  suggestions.className = "term-suggestions";
+  suggestions.style.display = "none";
+  container.append(output, keyRow, suggestions, inputRow);
   inputRow.addEventListener("mousedown", (e) => {
     if (e.target !== input) {
       e.preventDefault();
@@ -7591,6 +9043,10 @@ function createTerminalSession() {
         fn: () => {
           sess.state.lines = [[]];
           sess.state.cursor = { row: 0, col: 0 };
+          sess.state.pending = "";
+          sess.pushed = false;
+          sess.pushedLine = "";
+          closeTerminalSuggestions(sess);
           if (activeTerminal === sess) {
             termState = sess.state;
             renderTerminal();
@@ -7615,8 +9071,55 @@ function createTerminalSession() {
     oldFg: termDefaultFg(),
     container,
     tab: document.createElement("button"),
+    pushed: false,
+    pushedLine: "",
+    completing: false,
+    completionTimer: null,
+    completionStart: null,
+    shellKind: selectedShell ? detectTerminalShellKind(selectedShell) : "sh",
+    cwd: null,
+    suggestions,
+    suggestionItems: [],
+    suggestionIndex: 0,
+    suggestionSelectedByArrow: false,
+    suggestionSeq: 0,
+    suggestionTimer: null,
+    composing: false,
+    compositionBase: null,
+    pendingAccept: null,
+    pendingAcceptBase: null,
   };
   input.addEventListener("keydown", (e) => handleTerminalKey(sess, e));
+  input.addEventListener("input", () => {
+    if (sess.composing) return;
+    scheduleTerminalSuggestions(sess);
+  });
+  input.addEventListener("compositionstart", () => {
+    sess.composing = true;
+    sess.compositionBase = input.value;
+  });
+  input.addEventListener("compositionend", () => {
+    sess.composing = false;
+    sess.compositionBase = null;
+    if (!sess.pendingAccept) scheduleTerminalSuggestions(sess);
+  });
+  input.addEventListener("blur", () => {
+    window.setTimeout(() => {
+      if (document.activeElement !== input) closeTerminalSuggestions(sess);
+    }, 0);
+  });
+  for (const key of TERM_KEYS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tool-btn";
+    b.textContent = key.label;
+    b.title = key.title;
+    b.addEventListener("click", () => {
+      sendTermKey(sess, key);
+      input.focus();
+    });
+    keyRow.appendChild(b);
+  }
   const tab = sess.tab;
   tab.className = "term-tab" + (activeTerminal ? "" : " active");
   tab.setAttribute("role", "tab");
@@ -7629,7 +9132,7 @@ function createTerminalSession() {
   const close = document.createElement("span");
   close.className = "term-tab-close";
   close.textContent = "×";
-  close.title = "Close terminal";
+  close.title = tr("Close terminal");
   close.setAttribute("role", "button");
   close.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -7650,9 +9153,11 @@ function createTerminalSession() {
 
 function switchTerminal(sess: TermSession) {
   if (activeTerminal) {
+    closeTerminalSuggestions(activeTerminal);
     activeTerminal.container.style.display = "none";
     activeTerminal.tab.classList.remove("active");
   }
+  closeTerminalSuggestions(sess);
   activeTerminal = sess;
   termState = sess.state;
   termOutput = sess.output;
@@ -7694,6 +9199,27 @@ async function restartTerminalSession(
   sess.state.cursor = { row: 0, col: 0 };
   sess.state.style.fg = termDefaultFg();
   sess.state.style.bg = "";
+  sess.state.pending = "";
+  sess.pushed = false;
+  sess.pushedLine = "";
+  sess.completing = false;
+  if (sess.completionTimer !== null) {
+    clearTimeout(sess.completionTimer);
+    sess.completionTimer = null;
+  }
+  sess.completionStart = null;
+  sess.composing = false;
+  sess.compositionBase = null;
+  sess.pendingAccept = null;
+  sess.pendingAcceptBase = null;
+  sess.suggestionSeq++;
+  if (sess.suggestionTimer !== null) {
+    clearTimeout(sess.suggestionTimer);
+    sess.suggestionTimer = null;
+  }
+  closeTerminalSuggestions(sess);
+  sess.cwd = cwd ? normalizeTermPath(cwd) : null;
+  if (sh) sess.shellKind = detectTerminalShellKind(sh);
   sess.oldFg = sess.state.style.fg;
   if (activeTerminal === sess) {
     termState = sess.state;
@@ -7701,14 +9227,22 @@ async function restartTerminalSession(
     renderTerminal();
   }
   try {
-    const gen = await invoke("pty_spawn", {
+    const info: any = await invoke("pty_spawn", {
       id: sess.id,
       rows: 24,
       cols: 80,
       cwd: cwd || null,
       shell: sh || null,
     });
-    sess.generation = gen as number;
+    if (info && typeof info === "object") {
+      sess.generation = info.generation as number;
+      if (typeof info.shell === "string" && info.shell)
+        sess.shellKind = detectTerminalShellKind(info.shell);
+      if (typeof info.cwd === "string" && info.cwd)
+        sess.cwd = normalizeTermPath(info.cwd);
+    } else {
+      sess.generation = info as number;
+    }
     sess.running = true;
     if (activeTerminal === sess) {
       termGeneration = sess.generation;
@@ -7736,8 +9270,8 @@ async function initTerminal() {
   const plus = document.createElement("button");
   plus.id = "term-new";
   plus.className = "term-new";
-  plus.title = "New terminal";
-  plus.setAttribute("aria-label", "New terminal");
+  plus.title = tr("New terminal");
+  plus.setAttribute("aria-label", tr("New terminal"));
   plus.textContent = "+";
   plus.addEventListener("click", async () => {
     const sess = createTerminalSession();
@@ -7783,6 +9317,14 @@ async function initTerminal() {
       sess.history = [...termHistory];
       sess.histIdx = histIdx;
       sess.oldFg = oldTermFg;
+      if (sess.completing) {
+        if (sess.completionTimer !== null)
+          clearTimeout(sess.completionTimer);
+        sess.completionTimer = window.setTimeout(
+          () => finishTabCompletion(sess),
+          140,
+        );
+      }
     } finally {
       if (prevActive && prevActive !== sess) {
         activeTerminal = prevActive;
@@ -7805,6 +9347,19 @@ async function initTerminal() {
     );
     if (!sess) return;
     sess.running = false;
+    sess.pushed = false;
+    sess.pushedLine = "";
+    sess.completing = false;
+    if (sess.completionTimer !== null) {
+      clearTimeout(sess.completionTimer);
+      sess.completionTimer = null;
+    }
+    sess.completionStart = null;
+    sess.composing = false;
+    sess.compositionBase = null;
+    sess.pendingAccept = null;
+    sess.pendingAcceptBase = null;
+    closeTerminalSuggestions(sess);
     if (activeTerminal === sess) terminalRunning = false;
   });
 
@@ -7824,6 +9379,7 @@ async function initTerminal() {
   renderSidebar("explorer");
   renderProblemsPanel();
   await initTerminal();
+  refreshAppLanguageUI();
   setInterval(() => {
     if (!editorSettings.autoSave || !activePath) return;
     const f = openFiles.get(activePath);

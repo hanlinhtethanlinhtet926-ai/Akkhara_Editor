@@ -1235,6 +1235,46 @@ button {
   font-weight: 700;
   line-height: 1;
 }
+.term-suggestions {
+  flex: none;
+  max-height: 180px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  padding: 4px 12px;
+  flex-direction: column;
+  gap: 2px;
+}
+.term-suggestion {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(
+    --term-font-family,
+    "Padauk",
+    "Noto Sans Myanmar",
+    sans-serif
+  );
+  font-size: var(--term-font-size, 15px);
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+.term-suggestion:hover {
+  background: var(--hover);
+}
+.term-suggestion.active {
+  background: var(--active);
+  color: var(--text);
+  outline: 1px solid var(--accent);
+}
 #term-input,
 .term-input-row input {
   flex: 1;

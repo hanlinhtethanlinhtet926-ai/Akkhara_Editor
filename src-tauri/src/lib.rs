@@ -22,6 +22,10 @@ struct PtyOutput { id: String, data: String, generation: u64 }
 struct PtyExit { id: String, generation: u64 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Serialize)]
+struct PtySpawnInfo { generation: u64, shell: String, cwd: String }
+
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 struct PtySession {
     writer: Box<dyn Write + Send>,
     master: Box<dyn portable_pty::MasterPty + Send>,
@@ -45,7 +49,7 @@ fn get_workspace(state: State<WorkspaceHolder>) -> Option<String> {
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 #[tauri::command]
-fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<WorkspaceHolder>, id: String, rows: u16, cols: u16, cwd: Option<String>, shell: Option<String>) -> Result<u64, String> {
+fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<WorkspaceHolder>, id: String, rows: u16, cols: u16, cwd: Option<String>, shell: Option<String>) -> Result<PtySpawnInfo, String> {
     {
         let mut sessions = pty_state.sessions.lock().unwrap();
         if let Some(s) = sessions.remove(&id) {
@@ -90,6 +94,7 @@ fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<Worksp
 
     let mut last_err = String::new();
     let mut child = None;
+    let mut chosen_shell = String::new();
     for (prog, args) in &candidates {
         let mut cmd = CommandBuilder::new(prog);
         cmd.args(args);
@@ -97,7 +102,7 @@ fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<Worksp
         #[cfg(not(target_os = "windows"))]
         cmd.env("LANG", "en_US.UTF-8");
         match pair.slave.spawn_command(cmd) {
-            Ok(c) => { child = Some(c); break; }
+            Ok(c) => { chosen_shell = prog.clone(); child = Some(c); break; }
             Err(e) => { last_err = e.to_string(); }
         }
     }
@@ -124,7 +129,7 @@ fn pty_spawn(app: AppHandle, pty_state: State<PtyHolder>, ws_state: State<Worksp
         }
         let _ = app2.emit("pty-exit", PtyExit { id: id2.clone(), generation });
     });
-    Ok(generation)
+    Ok(PtySpawnInfo { generation, shell: chosen_shell, cwd: effective_cwd })
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]

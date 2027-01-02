@@ -13,52 +13,52 @@
       <div class="menu-area" data-tauri-drag-region>
         <img id="app-icon" src="/src/assets/App_Icon/akk.svg" alt="Akkhara Editor" class="app-icon" draggable="false" />
         <nav class="menus">
-          <button class="menu-btn" id="file-menu">File</button>
-          <button class="menu-btn">Edit</button>
-          <button class="menu-btn">Selection</button>
-          <button class="menu-btn">View</button>
-          <button class="menu-btn">Go</button>
-          <button class="menu-btn">Terminal</button>
-          <button class="menu-btn">Help</button>
+          <button class="menu-btn" id="file-menu" data-i18n="File">File</button>
+          <button class="menu-btn" data-i18n="Edit">Edit</button>
+          <button class="menu-btn" data-i18n="Selection">Selection</button>
+          <button class="menu-btn" data-i18n="View">View</button>
+          <button class="menu-btn" data-i18n="Go">Go</button>
+          <button class="menu-btn" data-i18n="Terminal">Terminal</button>
+          <button class="menu-btn" data-i18n="Help">Help</button>
         </nav>
       </div>
       <div class="window-controls">
-        <button id="btn-min" title="Minimize">
+        <button id="btn-min" title="Minimize" data-i18n-title="Minimize">
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="2" y="17" width="20" height="3" fill="currentColor" /></svg>
         </button>
-        <button id="btn-max" title="Maximize">
+        <button id="btn-max" title="Maximize" data-i18n-title="Maximize">
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="3" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" /></svg>
         </button>
-        <button id="btn-close" title="Close">
+        <button id="btn-close" title="Close" data-i18n-title="Close">
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 4 L20 20 M20 4 L4 20" stroke="currentColor" stroke-width="3" stroke-linecap="round" /></svg>
         </button>
       </div>
     </div>
-    <div id="mobile-toolbar" role="toolbar" aria-label="Mobile toolbar">
-      <button id="mob-files" class="mob-btn" type="button" aria-expanded="false" title="Show explorer" aria-label="Show explorer">Files</button>
-      <button id="mob-open" class="mob-btn" type="button" title="Open folder" aria-label="Open folder">Open</button>
-      <button id="mob-save" class="mob-btn" type="button" title="Save file" aria-label="Save file">Save</button>
-      <button id="mob-split" class="mob-btn" type="button" aria-pressed="false" title="Split editor" aria-label="Split editor">Split</button>
+    <div id="mobile-toolbar" role="toolbar" aria-label="Mobile toolbar" data-i18n-title="Mobile toolbar">
+      <button id="mob-files" class="mob-btn" type="button" aria-expanded="false" title="Show explorer" aria-label="Show explorer" data-i18n-title="Show explorer" data-i18n="Files">Files</button>
+      <button id="mob-open" class="mob-btn" type="button" title="Open folder" aria-label="Open folder" data-i18n-title="Open folder" data-i18n="Open">Open</button>
+      <button id="mob-save" class="mob-btn" type="button" title="Save file" aria-label="Save file" data-i18n-title="Save file" data-i18n="Save">Save</button>
+      <button id="mob-split" class="mob-btn" type="button" aria-pressed="false" title="Split editor" aria-label="Split editor" data-i18n-title="Split editor" data-i18n="Split">Split</button>
     </div>
     <div id="main">
       <aside id="activitybar">
         <div class="act-top">
-          <button class="act-btn active" data-act="explorer" title="Explorer"><img src="/src/assets/file.svg" alt="Explorer" /></button>
-          <button class="act-btn" data-act="search" title="Search"><img src="/src/assets/search.svg" alt="Search" /></button>
-          <button class="act-btn" data-act="git" title="Git"><img src="/src/assets/git.svg" alt="Git" /></button>
-          <button class="act-btn" data-act="debug" title="Debug"><img src="/src/assets/bug.svg" alt="Debug" /></button>
-          <button class="act-btn" data-act="terminal" title="Terminal"><img src="/src/assets/terminal.svg" alt="Terminal" /></button>
+          <button class="act-btn active" data-act="explorer" title="Explorer" data-i18n-title="Explorer"><img src="/src/assets/file.svg" alt="Explorer" /></button>
+          <button class="act-btn" data-act="search" title="Search" data-i18n-title="Search"><img src="/src/assets/search.svg" alt="Search" /></button>
+          <button class="act-btn" data-act="git" title="Git" data-i18n-title="Source Control"><img src="/src/assets/git.svg" alt="Git" /></button>
+          <button class="act-btn" data-act="debug" title="Debug" data-i18n-title="Debug"><img src="/src/assets/bug.svg" alt="Debug" /></button>
+          <button class="act-btn" data-act="terminal" title="Terminal" data-i18n-title="Terminal"><img src="/src/assets/terminal.svg" alt="Terminal" /></button>
         </div>
         <div class="act-bottom">
-          <button class="act-btn" data-act="settings" title="Settings">
+          <button class="act-btn" data-act="settings" title="Settings" data-i18n-title="Settings">
             <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.3-.61-.22l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.49.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.23-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.03.24.24.42.49.42h4c.25 0 .46-.18.49-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z" /></svg>
           </button>
         </div>
       </aside>
       <aside id="sidebar">
         <div class="sidebar-header">
-          <span id="sidebar-title">Explorer</span>
-          <button id="sidebar-menu" title="More"><img src="/src/assets/more_horizon_menu.svg" alt="More" /></button>
+          <span id="sidebar-title" data-i18n="Explorer">Explorer</span>
+          <button id="sidebar-menu" title="More" data-i18n-title="More"><img src="/src/assets/more_horizon_menu.svg" alt="More" /></button>
         </div>
         <div id="sidebar-content"></div>
       </aside>
@@ -66,18 +66,18 @@
       <section id="editor-column">
         <div id="editor-surface">
           <div id="editor-tabs"></div>
-          <div id="editor-breadcrumb"><span id="breadcrumb-text"></span><button id="btn-split" class="tool-btn" title="Split editor">Split</button></div>
+          <div id="editor-breadcrumb"><span id="breadcrumb-text"></span><button id="btn-split" class="tool-btn" title="Split editor" data-i18n-title="Split editor" data-i18n="Split">Split</button></div>
           <div id="editor-host"></div>
-          <div id="status-bar">Ln 1, Col 1</div>
+          <div id="status-bar" data-i18n="Ln 1, Col 1">Ln 1, Col 1</div>
         </div>
         <div id="resizer-h"></div>
         <div id="bottom-row">
           <div id="bottom-panel">
             <div class="panel-header term-header">
-              <span class="term-title">Terminal</span>
+              <span class="term-title" data-i18n="Terminal">Terminal</span>
               <div class="term-tools">
-                <select id="term-shell" title="Shell">
-                  <option value="">Default</option>
+                <select id="term-shell" title="Shell" data-i18n-title="Shell">
+                  <option value="" data-i18n="Default">Default</option>
                   <option value="pwsh">pwsh</option>
                   <option value="powershell">powershell</option>
                   <option value="cmd">cmd</option>
@@ -85,9 +85,9 @@
                   <option value="zsh">zsh</option>
                   <option value="fish">fish</option>
                   <option value="sh">sh</option>
-                  <option value="custom">Custom...</option>
+                  <option value="custom" data-i18n="Custom...">Custom...</option>
                 </select>
-                <button id="term-toggle" class="tool-btn">hide</button>
+                <button id="term-toggle" class="tool-btn" data-i18n="hide">hide</button>
               </div>
             </div>
             <div id="term-tabs"></div>
@@ -95,7 +95,7 @@
           </div>
           <div id="resizer-hp"></div>
           <div id="problems-panel">
-            <div class="panel-header"><span>Problems</span></div>
+            <div class="panel-header"><span data-i18n="Problems">Problems</span></div>
             <div id="problems-list"></div>
           </div>
         </div>

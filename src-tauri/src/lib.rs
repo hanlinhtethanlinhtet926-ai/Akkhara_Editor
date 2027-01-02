@@ -3,14 +3,17 @@ use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::collections::HashMap;
-#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+#[cfg(desktop)]
 use std::io::{Read, Write};
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 use std::sync::Arc;
 use std::sync::Mutex;
+#[cfg(desktop)]
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(desktop)]
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -60,7 +63,9 @@ impl Default for SystemState {
     }
 }
 
+#[cfg(desktop)]
 const INSTANCE_ADDR: &str = "127.0.0.1:47832";
+#[cfg(desktop)]
 const INSTANCE_TAG: &str = "AKKHARA_INSTANCE_V1\n";
 
 fn resolve_launch_target(raw: &str) -> Option<OpenTarget> {
@@ -90,6 +95,7 @@ fn launch_targets_from_args() -> Vec<OpenTarget> {
         .collect()
 }
 
+#[cfg(desktop)]
 fn forward_to_running_instance() -> bool {
     let Ok(mut stream) = TcpStream::connect(INSTANCE_ADDR) else {
         return false;
@@ -103,6 +109,7 @@ fn forward_to_running_instance() -> bool {
     true
 }
 
+#[cfg(desktop)]
 fn start_instance_listener(listener: TcpListener, app: AppHandle) {
     std::thread::spawn(move || {
         for incoming in listener.incoming() {
@@ -117,14 +124,17 @@ fn start_instance_listener(listener: TcpListener, app: AppHandle) {
     });
 }
 
+#[cfg(desktop)]
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
+#[cfg(desktop)]
 fn build_tray_menu<R: tauri::Runtime, M: tauri::Manager<R>>(
     manager: &M,
     recent: &[String],
@@ -165,6 +175,7 @@ fn build_tray_menu<R: tauri::Runtime, M: tauri::Manager<R>>(
         .build()
 }
 
+#[cfg(desktop)]
 fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let recent = app.state::<SystemState>().recent.lock().unwrap().clone();
     let menu = build_tray_menu(app, &recent)?;
@@ -244,14 +255,19 @@ fn update_tray_recent(
     state: State<SystemState>,
     paths: Vec<String>,
 ) -> Result<(), String> {
-    let recent: Vec<String> = paths.into_iter().take(5).collect();
+    #[cfg(desktop)]
     {
-        *state.recent.lock().unwrap() = recent.clone();
+        let recent: Vec<String> = paths.into_iter().take(5).collect();
+        {
+            *state.recent.lock().unwrap() = recent.clone();
+        }
+        let menu = build_tray_menu(&app, &recent).map_err(|e| e.to_string())?;
+        if let Some(tray) = app.tray_by_id("main-tray") {
+            tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+        }
     }
-    let menu = build_tray_menu(&app, &recent).map_err(|e| e.to_string())?;
-    if let Some(tray) = app.tray_by_id("main-tray") {
-        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
-    }
+    #[cfg(not(desktop))]
+    let _ = (app, state, paths);
     Ok(())
 }
 
@@ -386,6 +402,7 @@ fn pty_kill(state: State<PtyHolder>, id: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(desktop)]
     let instance_listener = match TcpListener::bind(INSTANCE_ADDR) {
         Ok(listener) => Some(listener),
         Err(_) => {
@@ -412,16 +429,19 @@ pub fn run() {
                     state.pending_open.lock().unwrap().extend(initial);
                 }
             }
-            let tray_ok = match setup_tray(app) {
-                Ok(()) => true,
-                Err(e) => {
-                    eprintln!("tray setup failed: {e}");
-                    false
+            #[cfg(desktop)]
+            {
+                let tray_ok = match setup_tray(app) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        eprintln!("tray setup failed: {e}");
+                        false
+                    }
+                };
+                app.state::<SystemState>().tray_available.store(tray_ok, Ordering::Relaxed);
+                if let Some(listener) = instance_listener {
+                    start_instance_listener(listener, app.handle().clone());
                 }
-            };
-            app.state::<SystemState>().tray_available.store(tray_ok, Ordering::Relaxed);
-            if let Some(listener) = instance_listener {
-                start_instance_listener(listener, app.handle().clone());
             }
             Ok(())
         });

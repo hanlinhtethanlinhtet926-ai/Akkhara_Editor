@@ -803,7 +803,6 @@ interface OpenFile {
   dirty: boolean;
 }
 const openFiles = new Map<string, OpenFile>();
-let draggingTabPath: string | null = null;
 let renderedTabPaths = new Set<string>();
 let activePath: string | null = null;
 const selectedPaths = new Set<string>();
@@ -1646,6 +1645,62 @@ function reorderOpenFiles(from: string, to: string) {
   for (const [k, v] of entries) openFiles.set(k, v);
 }
 
+// Tabs are reordered with pointer events. HTML5 drag and drop is not reliable
+// inside desktop webviews.
+function startTabDrag(down: PointerEvent, from: string) {
+  if (down.button !== 0) return;
+  if ((down.target as HTMLElement).dataset.close !== undefined) return;
+  let dragging = false;
+  let target: HTMLElement | null = null;
+  const tabs = () => [
+    ...document.querySelectorAll<HTMLElement>("#editor-tabs .tab[data-path]"),
+  ];
+  const clearMarks = () => {
+    for (const el of tabs()) {
+      el.classList.remove("dragging");
+      el.style.boxShadow = "";
+    }
+  };
+  const move = (e: PointerEvent) => {
+    if (!dragging && Math.abs(e.clientX - down.clientX) < 5) return;
+    dragging = true;
+    document.body.style.userSelect = "none";
+    clearMarks();
+    const all = tabs();
+    const fromIdx = all.findIndex((el) => el.dataset.path === from);
+    all[fromIdx]?.classList.add("dragging");
+    const over = document
+      .elementFromPoint(e.clientX, e.clientY)
+      ?.closest<HTMLElement>("#editor-tabs .tab[data-path]");
+    target = over && over.dataset.path !== from ? over : null;
+    if (target) {
+      // Mark the side of the target where the tab will land.
+      const side = all.indexOf(target) > fromIdx ? -2 : 2;
+      target.style.boxShadow = `inset ${side}px 0 0 var(--accent)`;
+    }
+  };
+  const end = (e: PointerEvent) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    if (!dragging) return;
+    document.body.style.userSelect = "";
+    clearMarks();
+    // Releasing a drag must not also count as a click on the tab.
+    const swallow = (c: Event) => c.stopPropagation();
+    window.addEventListener("click", swallow, true);
+    setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    const to = target?.dataset.path;
+    if (e.type === "pointerup" && to) {
+      reorderOpenFiles(from, to);
+      renderTabs();
+    }
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+}
+
 function renderTabs() {
   const host = document.getElementById("editor-tabs");
   if (!host) return;
@@ -1690,44 +1745,7 @@ function renderTabs() {
       e.preventDefault();
       showTabContextMenu(e as MouseEvent, p);
     });
-    tab.draggable = true;
-    tab.addEventListener("dragstart", (e) => {
-      if ((e.target as HTMLElement).dataset.close !== undefined) {
-        e.preventDefault();
-        return;
-      }
-      draggingTabPath = p;
-      try {
-        e.dataTransfer!.effectAllowed = "move";
-        e.dataTransfer!.setData("text/plain", p);
-      } catch {}
-      tab.classList.add("dragging");
-    });
-    tab.addEventListener("dragend", () => {
-      draggingTabPath = null;
-      tab.classList.remove("dragging");
-      document
-        .querySelectorAll(".tab.drag-over-tab")
-        .forEach((el) => el.classList.remove("drag-over-tab"));
-    });
-    tab.addEventListener("dragover", (e) => {
-      if (!draggingTabPath || draggingTabPath === p) return;
-      e.preventDefault();
-      try {
-        e.dataTransfer!.dropEffect = "move";
-      } catch {}
-      tab.classList.add("drag-over-tab");
-    });
-    tab.addEventListener("dragleave", () => {
-      tab.classList.remove("drag-over-tab");
-    });
-    tab.addEventListener("drop", (e) => {
-      e.preventDefault();
-      tab.classList.remove("drag-over-tab");
-      if (!draggingTabPath || draggingTabPath === p) return;
-      reorderOpenFiles(draggingTabPath, p);
-      renderTabs();
-    });
+    tab.addEventListener("pointerdown", (e) => startTabDrag(e, p));
     host.appendChild(tab);
   }
   renderedTabPaths = nextPaths;

@@ -138,6 +138,8 @@ function lineHasNoTerminator(lineTokens: Token[]): boolean {
     return false;
   }
   if (isEnglishBlockHeader(lineTokens)) return false;
+  // Loop header: "i အတွက် တစ်ခုစီ(1, 4)", "x သည် xs ထဲမှ တစ်ခုစီ".
+  if (lineTokens.some((t) => t.text === "တစ်ခုစီ")) return false;
   if (first.type === "identifier" && BLOCK_PREFIXES.has(first.text)) {
     return false;
   }
@@ -692,7 +694,7 @@ const NOT_A_VARIABLE = new Set<string>([
   "string", "http", "request", "random", "time", "os", "file", "sys",
 ]);
 const MYANMAR_KEYWORDS = new Set<string>([
-  "ကို", "သည်", "၏", "ဖြစ်", "ဖြစ်ရင်", "ဖြစ်လျှင်", "ဖြစ်နေစဉ်", "ဖြစ်နေရင်",
+  "ကို", "သည်", "၏", "ဖြစ်", "အတု", "တစ်ခုစီ", "ထဲ", "ထဲမှ", "ဖြစ်ရင်", "ဖြစ်လျှင်", "ဖြစ်နေစဉ်", "ဖြစ်နေရင်",
   "မဖြစ်ရင်", "မဖြစ်နေရင်", "မဟုတ်လျှင်", "နောက်ဆုံးတွင်", "ပြီး", "အကယ်၍",
   "အခြေအနေ", "အလုပ်", "ပုံသေ", "လုပ်ငန်း", "နည်းလမ်း", "နည်း", "စမ်းရန်", "ဖမ်းပါ", "အသစ်",
   "အတွက်", "ဖြင့်", "လုပ်ပါ", "လုပ်ရန်", "အဖြစ်", "သုံးပါ", "ဖော်ပြပါ", "ပြပါ",
@@ -746,6 +748,10 @@ function checkUndefinedVariables(
       lineTokens[2] &&
       lineTokens[2].type !== "terminator"
     ) {
+      declared.add(first.text);
+    }
+    // Loop variable: "i အတွက် တစ်ခုစီ(1, 4)".
+    if (first?.type === "identifier" && lineTokens.some((t) => t.text === "တစ်ခုစီ")) {
       declared.add(first.text);
     }
     // Myanmar assignment call form: "value အတွက် 10, 20 ကို add။"
@@ -894,6 +900,115 @@ function checkUndefinedVariables(
       if (skipNames.has(line + ":" + t.from)) continue;
       if (lineTokens.some((s) => s.text === "ကို" && s !== t) && lineTokens.some((s) => s.text === "သုံးပါ")) continue;
       out.push(problem("E035", line, t.from, t.to, t.text));
+    }
+  }
+}
+
+// E033: a call gives a user function or class too few or too many values.
+// Only names defined once in this file are checked.
+const DEF_WORDS = new Set(["အလုပ်", "လုပ်ငန်း", "နည်းလမ်း", "fn", "function"]);
+
+// Splits tokens at the commas that are not inside brackets.
+function splitArgs(tokens: Token[]): Token[][] {
+  const parts: Token[][] = [[]];
+  let depth = 0;
+  for (const t of tokens) {
+    if (OPEN_BRACKETS.has(t.text)) depth++;
+    else if (CLOSE_BRACKETS.has(t.text)) depth--;
+    if (t.text === "," && depth === 0) parts.push([]);
+    else parts[parts.length - 1].push(t);
+  }
+  return parts.filter((p) => p.length > 0);
+}
+
+// The tokens inside the bracket at "open", or null when it never closes.
+function insideParens(tokens: Token[], open: number): Token[] | null {
+  let depth = 0;
+  for (let i = open; i < tokens.length; i++) {
+    if (tokens[i].text === "(") depth++;
+    else if (tokens[i].text === ")" && --depth === 0) return tokens.slice(open + 1, i);
+  }
+  return null;
+}
+
+type Arity = { min: number; max: number };
+
+// Parameter count of a definition line, or null when it cannot be counted.
+function signature(line: Token[], nameAt: number): Arity | null {
+  let params: Token[] = [];
+  if (line[nameAt + 1]?.text === "(") {
+    const inner = insideParens(line, nameAt + 1);
+    if (!inner) return null;
+    params = inner;
+  } else if (line[nameAt + 1]?.text === "အတွက်") {
+    const end = line.findIndex((t) => t.text === "ဖြင့်" || t.text === "သည်");
+    params = line.slice(nameAt + 2, end < 0 ? line.length : end);
+  }
+  if (params.some((t) => t.text === "." || t.text === "*")) return null;
+  const parts = splitArgs(params);
+  const optional = parts.filter((p) => p.some((t) => t.text === "=")).length;
+  return { min: parts.length - optional, max: parts.length };
+}
+
+function checkArgCounts(lines: Token[][], out: AkkharaLiveProblem[]): void {
+  const known = new Map<string, Arity | null>();
+  const define = (name: string, arity: Arity | null) =>
+    known.set(name, known.has(name) ? null : arity);
+  let classDepth = 0;
+  let waiting: string | null = null; // class whose first method is its constructor
+  for (const line of lines) {
+    const head = line[0]?.text;
+    const opens = BLOCK_SUFFIXES.includes(line[line.length - 1]?.text) ||
+      line[line.length - 1]?.text === "{";
+    if (classDepth > 0) {
+      if (waiting && DEF_WORDS.has(head)) {
+        define(waiting, signature(line, 1));
+        waiting = null;
+      }
+      if (head === "ပြီး" || head === "}") classDepth--;
+      else if (opens) classDepth++;
+    } else if (head === "နည်း" && line[1]?.type === "identifier") {
+      if (line[2]?.text === "(") define(line[1].text, signature(line, 1));
+      else waiting = line[1].text;
+      classDepth = 1;
+    } else if (DEF_WORDS.has(head) && line[1]?.type === "identifier") {
+      define(line[1].text, signature(line, 1));
+    }
+  }
+
+  const check = (name: Token, args: Token[]) => {
+    const arity = known.get(name.text);
+    if (!arity || args.some((t) => t.text === "." && t.type === "punctuation")) return;
+    const given = splitArgs(args).length;
+    if (given >= arity.min && given <= arity.max) return;
+    const need = arity.min === arity.max ? `${arity.max}` : `${arity.min} မှ ${arity.max}`;
+    out.push(problem("E033", name.line, name.from, name.to,
+      `"${name.text}" အလုပ်သည် အချက် ${need} ခု လိုအပ်ပါသည်၊ ${given} ခု ပေးထားပါသည်။`));
+  };
+
+  for (const line of lines) {
+    const head = line[0]?.text;
+    const isDef = DEF_WORDS.has(head) || head === "နည်း";
+    // "f(a, b)"
+    for (let i = isDef ? 2 : 0; i < line.length; i++) {
+      const prev = line[i - 1]?.text;
+      if (line[i + 1]?.text !== "(" || prev === "." || prev === "၏") continue;
+      const args = insideParens(line, i + 1);
+      if (args) check(line[i], args);
+    }
+    if (isDef) continue;
+    const ko = line.findIndex((t) => t.text === "ကို");
+    if (ko < 1) continue;
+    const from = line.findIndex((t) => t.text === "အတွက်") + 1;
+    const verb = line[ko + 1]?.text;
+    if (verb === "လုပ်ပါ") check(line[ko - 1], []);
+    else if (verb === "လုပ်ရန်") {
+      // "f ကို လုပ်ရန် a, b ဖြင့်"
+      const end = line.findIndex((t) => t.text === "ဖြင့်");
+      if (end > ko) check(line[ko - 1], line.slice(ko + 2, end));
+    } else if (line[ko + 1] && (!line[ko + 2] || line[ko + 2].type === "terminator")) {
+      // "x အတွက် a, b ကို f။"
+      check(line[ko + 1], line.slice(from, ko));
     }
   }
 }
@@ -1132,6 +1247,7 @@ export function parseAkkhara(text: string): AkkharaLiveProblem[] {
   checkLineContext(complete, out);
   checkClassConstructors(complete, out);
   checkUndefinedVariables(complete, out);
+  checkArgCounts(complete, out);
 
   out.sort(
     (a, b) => a.line - b.line || a.from - b.from || a.code.localeCompare(b.code),

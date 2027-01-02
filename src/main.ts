@@ -195,7 +195,8 @@ function joinPath(dir: string, name: string) {
 // Compare two paths ignoring slash direction and case (Windows paths).
 function sameFile(a: string, b: string): boolean {
   if (!a || !b) return false;
-  const n = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const n = (p: string) =>
+    p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return n(a) === n(b);
 }
 
@@ -203,7 +204,8 @@ function sameFile(a: string, b: string): boolean {
 // active file or the workspace root.
 function resolveCompilerPath(raw: string, baseFile?: string): string {
   let p = raw.trim().replace(/^["']|["']$/g, "");
-  const abs = /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\\\");
+  const abs =
+    /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\\\");
   if (!abs) {
     const baseDir = baseFile
       ? baseFile.replace(/[\\/][^\\/]*$/, "")
@@ -477,9 +479,7 @@ function startDrag(kind: DragKind, e: MouseEvent) {
     dragMax = problemsMaxWidth();
   }
   document.body.style.cursor =
-    kind === "terminal"
-      ? "row-resize"
-      : "col-resize";
+    kind === "terminal" ? "row-resize" : "col-resize";
   document.body.style.userSelect = "none";
   document.body.classList.add("resizing");
   e.preventDefault();
@@ -860,7 +860,11 @@ async function renderExplorer(c: HTMLElement) {
       }
     } else if (ev.key === "ArrowRight") {
       const el = idx >= 0 ? items[idx] : null;
-      if (el && el.classList.contains("tree-folder") && el.dataset.expanded !== "1") {
+      if (
+        el &&
+        el.classList.contains("tree-folder") &&
+        el.dataset.expanded !== "1"
+      ) {
         ev.preventDefault();
         el.click();
       }
@@ -1037,7 +1041,8 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
         const child = item.nextElementSibling as HTMLElement | null;
         if (expandedDirs.has(full)) {
           expandedDirs.delete(full);
-          if (child && child.classList.contains("tree-children")) child.remove();
+          if (child && child.classList.contains("tree-children"))
+            child.remove();
           item.dataset.expanded = "0";
           item.classList.remove("expanded");
           chev.textContent = "▸";
@@ -1046,7 +1051,8 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
           item.dataset.expanded = "1";
           item.classList.add("expanded");
           chev.textContent = "▾";
-          if (child && child.classList.contains("tree-children")) child.remove();
+          if (child && child.classList.contains("tree-children"))
+            child.remove();
           const ch = document.createElement("div");
           ch.className = "tree-children";
           item.after(ch);
@@ -1109,7 +1115,8 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
       await renderTree(ch, full, depth + 1);
     }
   }
-  if (explorerFilter) filterTree(container, explorerFilter.trim().toLowerCase());
+  if (explorerFilter)
+    filterTree(container, explorerFilter.trim().toLowerCase());
 }
 
 const IMAGE_MIME: Record<string, string> = {
@@ -2041,7 +2048,9 @@ function showBreadcrumbMenu(ev: MouseEvent) {
     push("Reveal in Explorer", () => {
       const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
       const parent = idx >= 0 ? p.substring(0, idx) : ".";
-      void openPath(parent || ".").catch((e) => appAlert("Reveal failed: " + e));
+      void openPath(parent || ".").catch((e) =>
+        appAlert("Reveal failed: " + e),
+      );
     });
     push("Open Containing Folder", () => {
       const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
@@ -2108,7 +2117,10 @@ async function renameActiveFromBreadcrumb(p: string) {
 }
 
 // Right click on toolbar buttons, activity bar, title bar and terminal buttons.
-function attachMenu(el: Element | null, items: { label: string; fn: () => void }[]) {
+function attachMenu(
+  el: Element | null,
+  items: { label: string; fn: () => void }[],
+) {
   el?.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -2132,29 +2144,44 @@ function activityMenuItems(act: string): { label: string; fn: () => void }[] {
   const show = (name: string) => {
     document
       .querySelectorAll(".act-btn")
-      .forEach((b) => b.classList.toggle("active", (b as HTMLElement).dataset.act === name));
+      .forEach((b) =>
+        b.classList.toggle("active", (b as HTMLElement).dataset.act === name),
+      );
     const title = document.getElementById("sidebar-title");
     if (title) title.textContent = activityTitles[name] || name;
     renderSidebar(name);
   };
   if (act === "terminal") {
     items.push(
-      { label: "New Terminal", fn: () => {
-        const sess = createTerminalSession();
-        if (!sess) return;
-        switchTerminal(sess);
-        void setTerminalVisible(true).then(() =>
-          restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined),
-        );
-      } },
-      { label: "Clear Terminal", fn: () => {
-        if (!activeTerminal) return;
-        activeTerminal.state.lines = [[]];
-        activeTerminal.state.cursor = { row: 0, col: 0 };
-        termState = activeTerminal.state;
-        renderTerminal();
-      } },
-      { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+      {
+        label: "New Terminal",
+        fn: () => {
+          const sess = createTerminalSession();
+          if (!sess) return;
+          switchTerminal(sess);
+          void setTerminalVisible(true).then(() =>
+            restartTerminalSession(
+              sess,
+              rootPath || undefined,
+              selectedShell || undefined,
+            ),
+          );
+        },
+      },
+      {
+        label: "Clear Terminal",
+        fn: () => {
+          if (!activeTerminal) return;
+          activeTerminal.state.lines = [[]];
+          activeTerminal.state.cursor = { row: 0, col: 0 };
+          termState = activeTerminal.state;
+          renderTerminal();
+        },
+      },
+      {
+        label: "Toggle Terminal",
+        fn: () => void setTerminalVisible(!terminalVisible),
+      },
     );
   } else {
     const id = act || "explorer";
@@ -2187,9 +2214,9 @@ function headerMenuItems(): { label: string; fn: () => void }[] {
   ];
 }
 
-document.querySelectorAll("#mobile-toolbar .mob-btn, #btn-split, #sidebar-menu").forEach((b) =>
-  attachMenu(b, toolbarMenuItems()),
-);
+document
+  .querySelectorAll("#mobile-toolbar .mob-btn, #btn-split, #sidebar-menu")
+  .forEach((b) => attachMenu(b, toolbarMenuItems()));
 document.querySelectorAll(".act-btn").forEach((b) => {
   const act = (b as HTMLElement).dataset.act || "explorer";
   attachMenu(b, activityMenuItems(act));
@@ -2197,59 +2224,100 @@ document.querySelectorAll(".act-btn").forEach((b) => {
 document.querySelectorAll("#titlebar .menu-btn").forEach((b) => {
   attachMenu(b, headerMenuItems());
 });
-document.querySelectorAll(".menus").forEach((el) => attachMenu(el, headerMenuItems()));
+document
+  .querySelectorAll(".menus")
+  .forEach((el) => attachMenu(el, headerMenuItems()));
 attachMenu(document.querySelector(".window-controls"), [
   { label: "Minimize", fn: () => appWindow?.minimize() },
   { label: "Maximize", fn: () => appWindow?.toggleMaximize() },
   { label: "Close", fn: () => appWindow?.close() },
 ]);
-document.querySelectorAll(".term-header, .panel-header").forEach((el) =>
-  attachMenu(el, toolbarMenuItems()),
-);
+document
+  .querySelectorAll(".term-header, .panel-header")
+  .forEach((el) => attachMenu(el, toolbarMenuItems()));
 attachMenu(document.getElementById("term-toggle"), [
-  { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
-  { label: "Clear Terminal", fn: () => {
-    if (!activeTerminal) return;
-    activeTerminal.state.lines = [[]];
-    activeTerminal.state.cursor = { row: 0, col: 0 };
-    termState = activeTerminal.state;
-    renderTerminal();
-  } },
-  { label: "Close Terminal", fn: () => {
-    if (activeTerminal) closeTerminalSession(activeTerminal);
-  } },
+  {
+    label: "Toggle Terminal",
+    fn: () => void setTerminalVisible(!terminalVisible),
+  },
+  {
+    label: "Clear Terminal",
+    fn: () => {
+      if (!activeTerminal) return;
+      activeTerminal.state.lines = [[]];
+      activeTerminal.state.cursor = { row: 0, col: 0 };
+      termState = activeTerminal.state;
+      renderTerminal();
+    },
+  },
+  {
+    label: "Close Terminal",
+    fn: () => {
+      if (activeTerminal) closeTerminalSession(activeTerminal);
+    },
+  },
 ]);
 attachMenu(document.getElementById("term-shell"), [
-  { label: "Restart Terminal", fn: () => {
-    if (activeTerminal) {
-      void restartTerminalSession(activeTerminal, rootPath || undefined, selectedShell || undefined);
-    }
-  } },
-  { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+  {
+    label: "Restart Terminal",
+    fn: () => {
+      if (activeTerminal) {
+        void restartTerminalSession(
+          activeTerminal,
+          rootPath || undefined,
+          selectedShell || undefined,
+        );
+      }
+    },
+  },
+  {
+    label: "Toggle Terminal",
+    fn: () => void setTerminalVisible(!terminalVisible),
+  },
 ]);
 attachMenu(document.getElementById("term-tabs"), [
-  { label: "New Terminal", fn: () => {
-    const sess = createTerminalSession();
-    if (!sess) return;
-    switchTerminal(sess);
-    void setTerminalVisible(true).then(() =>
-      restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined),
-    );
-  } },
-  { label: "Toggle Terminal", fn: () => void setTerminalVisible(!terminalVisible) },
+  {
+    label: "New Terminal",
+    fn: () => {
+      const sess = createTerminalSession();
+      if (!sess) return;
+      switchTerminal(sess);
+      void setTerminalVisible(true).then(() =>
+        restartTerminalSession(
+          sess,
+          rootPath || undefined,
+          selectedShell || undefined,
+        ),
+      );
+    },
+  },
+  {
+    label: "Toggle Terminal",
+    fn: () => void setTerminalVisible(!terminalVisible),
+  },
 ]);
 attachMenu(document.getElementById("term-new"), [
-  { label: "New Terminal", fn: () => {
-    const sess = createTerminalSession();
-    if (!sess) return;
-    switchTerminal(sess);
-    void setTerminalVisible(true).then(() =>
-      restartTerminalSession(sess, rootPath || undefined, selectedShell || undefined),
-    );
-  } },
-  { label: "Close Active Terminal", fn: () => {
-    if (activeTerminal) closeTerminalSession(activeTerminal);
-  } },
+  {
+    label: "New Terminal",
+    fn: () => {
+      const sess = createTerminalSession();
+      if (!sess) return;
+      switchTerminal(sess);
+      void setTerminalVisible(true).then(() =>
+        restartTerminalSession(
+          sess,
+          rootPath || undefined,
+          selectedShell || undefined,
+        ),
+      );
+    },
+  },
+  {
+    label: "Close Active Terminal",
+    fn: () => {
+      if (activeTerminal) closeTerminalSession(activeTerminal);
+    },
+  },
 ]);
 
 async function openFolderAt(dir: string) {
@@ -2308,10 +2376,46 @@ const bracketColorPlugin = ViewPlugin.fromClass(
 
 // ---- Color picker for code files (CSS, HTML, JS, etc.) ----
 const COLOR_CODE_EXTS = new Set([
-  "css", "scss", "sass", "less", "html", "htm", "vue", "svelte",
-  "js", "jsx", "mjs", "cjs", "ts", "tsx", "json", "jsonc", "xml", "svg",
-  "py", "rs", "java", "cs", "cpp", "cc", "cxx", "h", "hpp", "c", "go",
-  "php", "rb", "swift", "kt", "kts", "dart", "lua", "sh", "bash", "yml", "yaml",
+  "css",
+  "scss",
+  "sass",
+  "less",
+  "html",
+  "htm",
+  "vue",
+  "svelte",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "ts",
+  "tsx",
+  "json",
+  "jsonc",
+  "xml",
+  "svg",
+  "py",
+  "rs",
+  "java",
+  "cs",
+  "cpp",
+  "cc",
+  "cxx",
+  "h",
+  "hpp",
+  "c",
+  "go",
+  "php",
+  "rb",
+  "swift",
+  "kt",
+  "kts",
+  "dart",
+  "lua",
+  "sh",
+  "bash",
+  "yml",
+  "yaml",
 ]);
 function supportsColorPicking(path: string | null | undefined): boolean {
   if (!path) return false;
@@ -2367,11 +2471,26 @@ function colorWithAlpha(hex6: string, alpha: number): string {
 }
 
 const COLOR_PALETTE = [
-  "#000000", "#ffffff", "#7f7f7f", "#c0c0c0",
-  "#ff0000", "#ff7f00", "#ffff00", "#00ff00",
-  "#00ffff", "#0000ff", "#7f00ff", "#ff00ff",
-  "#8b0000", "#ffb6c1", "#ffe4b5", "#90ee90",
-  "#87ceeb", "#4b0082", "#2e8b57", "#1e1e1e",
+  "#000000",
+  "#ffffff",
+  "#7f7f7f",
+  "#c0c0c0",
+  "#ff0000",
+  "#ff7f00",
+  "#ffff00",
+  "#00ff00",
+  "#00ffff",
+  "#0000ff",
+  "#7f00ff",
+  "#ff00ff",
+  "#8b0000",
+  "#ffb6c1",
+  "#ffe4b5",
+  "#90ee90",
+  "#87ceeb",
+  "#4b0082",
+  "#2e8b57",
+  "#1e1e1e",
 ];
 
 function openColorPicker(
@@ -2577,7 +2696,8 @@ const colorSwatchPlugin = ViewPlugin.fromClass(
     }
     build(view: EditorView) {
       const builder = new RangeSetBuilder<Decoration>();
-      const re = /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3,4}\b|\b(?:rgba?|hsla?)\([^()\n]{1,120}\)/g;
+      const re =
+        /#[0-9a-fA-F]{8}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3,4}\b|\b(?:rgba?|hsla?)\([^()\n]{1,120}\)/g;
       for (const { from, to } of view.visibleRanges) {
         const text = view.state.doc.sliceString(from, to);
         re.lastIndex = 0;
@@ -2586,7 +2706,8 @@ const colorSwatchPlugin = ViewPlugin.fromClass(
           const value = m[0];
           const start = from + m.index;
           const end = start + value.length;
-          const before = start > 0 ? view.state.doc.sliceString(start - 1, start) : "";
+          const before =
+            start > 0 ? view.state.doc.sliceString(start - 1, start) : "";
           if (value.startsWith("#")) {
             if (/[\w&]/.test(before)) continue;
             if (/[\w]/.test(text[m.index + value.length] || "")) continue;
@@ -2719,7 +2840,7 @@ async function renderEditor() {
   try {
     await (document as any).fonts.load("14px Padauk");
     await (document as any).fonts.ready;
-  } catch {} 
+  } catch {}
   function smartEnter(view: EditorView): boolean {
     const state = view.state;
     const sel = state.selection.main;
@@ -2907,7 +3028,10 @@ async function renderEditor() {
       ...searchKeymap,
       ...foldKeymap,
       { key: "Tab", run: acceptCompletion },
-      { key: "Enter", run: (view: any) => acceptCompletion(view) || smartEnter(view) },
+      {
+        key: "Enter",
+        run: (view: any) => acceptCompletion(view) || smartEnter(view),
+      },
       indentWithTab,
     ]),
     EditorView.updateListener.of((u) => {
@@ -3411,11 +3535,7 @@ function syncInlineDiagnostics() {
     applyDiagnosticsToView(editorView, activePath, true);
   }
   if (splitView && splitPath) {
-    applyDiagnosticsToView(
-      splitView,
-      splitPath,
-      splitPath === activePath,
-    );
+    applyDiagnosticsToView(splitView, splitPath, splitPath === activePath);
   }
   scheduleMinimapDraw();
 }
@@ -3535,11 +3655,7 @@ function updateProblemsStatus() {
   let errors = 0;
   let warnings = 0;
   if (editorView && activePath) {
-    for (const d of diagnosticsFor(
-      editorView.state.doc,
-      activePath,
-      true,
-    )) {
+    for (const d of diagnosticsFor(editorView.state.doc, activePath, true)) {
       if (d.severity === "warning") warnings++;
       else errors++;
     }
@@ -4748,7 +4864,8 @@ async function movePaths(paths: string[], destFolder: string) {
   const dest = destFolder.replace(/[\\/]+$/, "");
   const moved: { from: string; to: string }[] = [];
   const failed: string[] = [];
-  const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  const norm = (p: string) =>
+    p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   const destN = norm(dest);
   const relOf = (p: string) => {
     const n = norm(p);
@@ -4813,7 +4930,10 @@ async function dropPathsIntoFolder(dest: string, plainText?: string | null) {
   let paths = draggedPaths.length ? [...draggedPaths] : [];
   draggedPaths = [];
   if (paths.length === 0 && plainText && rootPath) {
-    const rootN = rootPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const rootN = rootPath
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")
+      .toLowerCase();
     const t = plainText.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
     if (t.startsWith(rootN + "/") && t !== rootN) paths = [plainText];
   }
@@ -4830,7 +4950,6 @@ async function dropPathsIntoFolder(dest: string, plainText?: string | null) {
 function appAlert(message: string, title = "Alert"): void {
   showAppAlert(message, title);
 }
-
 
 function showAppAlert(message: string, title = "Alert") {
   const backdrop = document.createElement("div");
@@ -5027,14 +5146,18 @@ function renderSearch(c: HTMLElement) {
     timer = setTimeout(async () => {
       const q = input.value.trim();
       if (!q) {
-        meta.textContent = rootPath ? "Type to search." : "Open a folder first.";
+        meta.textContent = rootPath
+          ? "Type to search."
+          : "Open a folder first.";
         results.innerHTML = "";
         return;
       }
       meta.textContent = "Searching...";
       await doSearch(q, results);
       const n = results.querySelectorAll(".search-result").length;
-      meta.textContent = n ? n + " result" + (n === 1 ? "" : "s") : "No results.";
+      meta.textContent = n
+        ? n + " result" + (n === 1 ? "" : "s")
+        : "No results.";
     }, 300);
   });
   results.textContent = "";
@@ -5174,7 +5297,10 @@ const GIT_LETTER: Record<string, string> = {
   T: "M",
 };
 
-async function runGit(args: string[], secret = false): Promise<{ ok: boolean; out: string; err: string }> {
+async function runGit(
+  args: string[],
+  secret = false,
+): Promise<{ ok: boolean; out: string; err: string }> {
   try {
     const cmd = Command.create("git", args);
     const result = await cmd.execute();
@@ -5245,8 +5371,12 @@ async function loadGitState() {
     gitFiles = parseGitStatus(lines.slice(1).join("\n"));
   }
   const br = await runGit(["-C", ws, "remote", "-v"]);
-  const firstRemote = br.out.split("\n").find((l) => l.includes("(fetch)") || l.includes("(push)"));
-  gitRemote = firstRemote ? firstRemote.replace(/\s+\(\w+\)\s*$/, "").replace(/^\S+\s+/, "") : "";
+  const firstRemote = br.out
+    .split("\n")
+    .find((l) => l.includes("(fetch)") || l.includes("(push)"));
+  gitRemote = firstRemote
+    ? firstRemote.replace(/\s+\(\w+\)\s*$/, "").replace(/^\S+\s+/, "")
+    : "";
   if (!gitRemote) {
     const r = await runGit(["-C", ws, "remote", "get-url", "origin"]);
     if (r.ok) gitRemote = r.out.trim();
@@ -5281,12 +5411,21 @@ async function gitCommit() {
 async function gitPush() {
   if (gitBusy || !rootPath) return;
   if (!gitRemote) {
-    const url = await askInput("Remote URL (for example https://github.com/user/repo.git):");
+    const url = await askInput(
+      "Remote URL (for example https://github.com/user/repo.git):",
+    );
     if (!url || !url.trim()) return;
     await gitAction(["remote", "add", "origin", url.trim()]);
     if (!rootPath) return;
   }
-  const r = await runGit(["-C", rootPath, "push", "-u", "origin", gitBranch || "HEAD"]);
+  const r = await runGit([
+    "-C",
+    rootPath,
+    "push",
+    "-u",
+    "origin",
+    gitBranch || "HEAD",
+  ]);
   if (!r.ok) appAlert("Push failed:\n" + r.err.slice(0, 800));
   await refreshGitPanel();
 }
@@ -5370,15 +5509,36 @@ function renderGit(c: HTMLElement) {
         const full = joinPath(rootPath!, f.path);
         const items = stagedList
           ? [
-              { label: "Unstage", fn: () => gitAction(["reset", "HEAD", "--", f.path]) },
-              { label: "Discard Changes", fn: () => gitAction(["checkout", "--", f.path]) },
-              { label: "Copy Path", fn: () => navigator.clipboard.writeText(full).catch(() => {}) },
+              {
+                label: "Unstage",
+                fn: () => gitAction(["reset", "HEAD", "--", f.path]),
+              },
+              {
+                label: "Discard Changes",
+                fn: () => gitAction(["checkout", "--", f.path]),
+              },
+              {
+                label: "Copy Path",
+                fn: () => navigator.clipboard.writeText(full).catch(() => {}),
+              },
             ]
           : [
               { label: "Stage", fn: () => gitAction(["add", "--", f.path]) },
-              { label: "Discard Changes", fn: () => gitAction(["checkout", "--", f.path]) },
-              { label: "Copy Path", fn: () => navigator.clipboard.writeText(full).catch(() => {}) },
-              { label: "Reveal in Explorer", fn: () => openPath((full.replace(/[\\/][^\\/]*$/, "") || full)).catch(() => {}) },
+              {
+                label: "Discard Changes",
+                fn: () => gitAction(["checkout", "--", f.path]),
+              },
+              {
+                label: "Copy Path",
+                fn: () => navigator.clipboard.writeText(full).catch(() => {}),
+              },
+              {
+                label: "Reveal in Explorer",
+                fn: () =>
+                  openPath(full.replace(/[\\/][^\\/]*$/, "") || full).catch(
+                    () => {},
+                  ),
+              },
             ];
         showMenu(e as MouseEvent, items);
       });
@@ -5426,14 +5586,37 @@ function renderGit(c: HTMLElement) {
     return b;
   };
   actions.append(
-    mk("Stage All", "Stage every changed file", () => gitAction(["add", "-A"]), "git-stage-all"),
-    mk("Unstage All", "Unstage every file", () => gitAction(["reset", "HEAD", "--", "."]), "git-unstage-all"),
-    mk("↻", "Refresh", async () => { await loadGitState(); renderGit(c); }),
+    mk(
+      "Stage All",
+      "Stage every changed file",
+      () => gitAction(["add", "-A"]),
+      "git-stage-all",
+    ),
+    mk(
+      "Unstage All",
+      "Unstage every file",
+      () => gitAction(["reset", "HEAD", "--", "."]),
+      "git-unstage-all",
+    ),
+    mk("↻", "Refresh", async () => {
+      await loadGitState();
+      renderGit(c);
+    }),
     mk("⇣ Pull", "Pull", gitPull),
     mk("⇡ Push", "Push", gitPush),
     mk("Log", "Show recent commits", async () => {
-      const r = await runGit(["-C", rootPath || ".", "log", "--oneline", "-20"]);
-      appAlert(r.ok ? r.out.trim() || "(no commits)" : r.err.slice(0, 600) || "No commit history yet.");
+      const r = await runGit([
+        "-C",
+        rootPath || ".",
+        "log",
+        "--oneline",
+        "-20",
+      ]);
+      appAlert(
+        r.ok
+          ? r.out.trim() || "(no commits)"
+          : r.err.slice(0, 600) || "No commit history yet.",
+      );
     }),
   );
   c.appendChild(actions);
@@ -5530,14 +5713,19 @@ function problemEntries(): Problem[] {
 
 // Simple expression evaluation against the active Akkhara document.
 // Reads assignments (x = 1;) and Myanmar/English declarations (x :int = 1;).
-function evalAkkharaExpr(expr: string, text: string): { ok: boolean; value: string } {
+function evalAkkharaExpr(
+  expr: string,
+  text: string,
+): { ok: boolean; value: string } {
   const q = expr.trim();
   if (!q) return { ok: false, value: "" };
   const defs = new Map<string, string>();
   const lines = text.split(/\r?\n/);
   for (const raw of lines) {
     const line = raw.replace(/#.*$/, "").trim();
-    let m = line.match(/^\s*(?:let|var|const|pin\s+)?([\p{L}_][\p{L}\p{N}_]*)\s*(?::\s*[\p{L}]+\s*)?=\s*(.+?)\s*[;။]?\s*$/u);
+    let m = line.match(
+      /^\s*(?:let|var|const|pin\s+)?([\p{L}_][\p{L}\p{N}_]*)\s*(?::\s*[\p{L}]+\s*)?=\s*(.+?)\s*[;။]?\s*$/u,
+    );
     if (m) {
       defs.set(m[1], m[2].trim().replace(/[;။]+$/, ""));
     }
@@ -5546,23 +5734,27 @@ function evalAkkharaExpr(expr: string, text: string): { ok: boolean; value: stri
   let out = q;
   for (let round = 0; round < 20; round++) {
     let changed = false;
-    out = out.replace(/(?<![\p{L}\p{N}_"'])[\p{L}_][\p{L}\p{N}_]*(?![\p{L}\p{N}_"'])/gu, (name) => {
-      if (defs.has(name) && defs.get(name) !== name) {
-        changed = true;
-        return "(" + defs.get(name) + ")";
-      }
-      return name;
-    });
+    out = out.replace(
+      /(?<![\p{L}\p{N}_"'])[\p{L}_][\p{L}\p{N}_]*(?![\p{L}\p{N}_"'])/gu,
+      (name) => {
+        if (defs.has(name) && defs.get(name) !== name) {
+          changed = true;
+          return "(" + defs.get(name) + ")";
+        }
+        return name;
+      },
+    );
     if (!changed) break;
   }
   // MySQL-style literals are not JavaScript numbers; keep digits and operators.
   out = out.replace(/။/g, "");
   const safe = out.replace(/[^0-9a-zA-Z_+\-*/%().,<>!&|\s"':?[\]]/g, "");
   if (safe !== out) return { ok: false, value: "" };
-  if (!/[0-9]/.test(safe) && !/["']/.test(safe)) return { ok: false, value: "?" };
+  if (!/[0-9]/.test(safe) && !/["']/.test(safe))
+    return { ok: false, value: "?" };
   try {
     // eslint-disable-next-line no-new-func
-    const v = Function("\"use strict\"; return (" + safe + ");")();
+    const v = Function('"use strict"; return (' + safe + ");")();
     if (v === undefined) return { ok: false, value: "?" };
     return { ok: true, value: String(v) };
   } catch {
@@ -5616,9 +5808,7 @@ function renderDebug(c: HTMLElement) {
   c.className = "debug-panel";
   debugPanelEl = c;
   c.innerHTML = "";
-  const file = activePath
-    ? activePath.split(/[\\/]/).pop() || activePath
-    : "";
+  const file = activePath ? activePath.split(/[\\/]/).pop() || activePath : "";
   if (!activePath) {
     const empty = document.createElement("div");
     empty.className = "debug-empty";
@@ -5627,7 +5817,8 @@ function renderDebug(c: HTMLElement) {
     return;
   }
   evaluateWatches();
-  const entries = activePath && /\.akk$/i.test(activePath) ? problemEntries() : [];
+  const entries =
+    activePath && /\.akk$/i.test(activePath) ? problemEntries() : [];
   const errCount = entries.filter((p) => p.code.startsWith("E")).length;
   const warnCount = entries.filter((p) => p.code.startsWith("W")).length;
 
@@ -5668,9 +5859,10 @@ function renderDebug(c: HTMLElement) {
   status.className = "debug-status";
   status.textContent =
     (errCount ? "✖ " + errCount + " error" + (errCount === 1 ? "" : "s") : "") +
-    (errCount && warnCount ? "  " : "") +
-    (warnCount ? "⚠ " + warnCount + " warning" + (warnCount === 1 ? "" : "s") : "") ||
-    "✓ No problems in this file";
+      (errCount && warnCount ? "  " : "") +
+      (warnCount
+        ? "⚠ " + warnCount + " warning" + (warnCount === 1 ? "" : "s")
+        : "") || "✓ No problems in this file";
   status.classList.toggle("ok", !errCount && !warnCount);
   c.appendChild(status);
 
@@ -5687,7 +5879,8 @@ function renderDebug(c: HTMLElement) {
     list.className = "debug-issues";
     for (const p of entries) {
       const row = document.createElement("div");
-      row.className = "debug-issue " + (p.code.startsWith("W") ? "warn" : "err");
+      row.className =
+        "debug-issue " + (p.code.startsWith("W") ? "warn" : "err");
       const code = document.createElement("span");
       code.className = "debug-issue-code";
       code.textContent = p.code;
@@ -5697,7 +5890,10 @@ function renderDebug(c: HTMLElement) {
       row.append(code, msg);
       row.title = "Click to jump to line " + p.line;
       row.addEventListener("click", () => {
-        void openFile(p.file || activePath!, (p.file || activePath!).split(/[\\\/]/).pop() || "");
+        void openFile(
+          p.file || activePath!,
+          (p.file || activePath!).split(/[\\\/]/).pop() || "",
+        );
         jumpToLine(p.line);
       });
       list.appendChild(row);

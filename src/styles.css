@@ -919,7 +919,9 @@ button {
   border-radius: 999px;
   background: var(--tooltip-bg, var(--panel));
   border: 1px solid var(--accent, var(--tool-border, var(--line)));
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 8px var(--accent, transparent);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.45),
+    0 0 8px var(--accent, transparent);
   color: var(--text);
   font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
   font-size: 11px;
@@ -1384,8 +1386,12 @@ button {
   animation: alert-fade-in 0.12s ease-out;
 }
 @keyframes alert-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .alert-box {
   width: min(420px, calc(100vw - 32px));
@@ -1395,12 +1401,20 @@ button {
   gap: 12px;
   border: 1px solid var(--tool-border);
   border-radius: 14px;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
   animation: alert-pop-in 0.14s ease-out;
 }
 @keyframes alert-pop-in {
-  from { transform: translateY(6px) scale(0.97); opacity: 0; }
-  to { transform: translateY(0) scale(1); opacity: 1; }
+  from {
+    transform: translateY(6px) scale(0.97);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
 }
 .alert-head {
   display: flex;
@@ -1528,7 +1542,8 @@ button {
   padding: 2px 4px 0;
   flex: none;
 }
-.debug-issues, .debug-watches {
+.debug-issues,
+.debug-watches {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -1693,7 +1708,8 @@ button {
   flex: none;
   padding: 2px 7px;
 }
-.git-empty, .git-clean {
+.git-empty,
+.git-clean {
   padding: 8px 4px;
   font-size: 12px;
   color: var(--muted);
@@ -1734,10 +1750,19 @@ button {
   font-size: 11px;
   font-weight: 700;
 }
-.git-badge.git-M { color: #e2c08d; }
-.git-badge.git-U { color: #5ce65c; }
-.git-badge.git-D { color: #ff5555; }
-.git-badge.git-R, .git-badge.git-A { color: #4fa3ff; }
+.git-badge.git-M {
+  color: #e2c08d;
+}
+.git-badge.git-U {
+  color: #5ce65c;
+}
+.git-badge.git-D {
+  color: #ff5555;
+}
+.git-badge.git-R,
+.git-badge.git-A {
+  color: #4fa3ff;
+}
 .git-file-name {
   font-size: 12px;
   color: var(--text);
@@ -1960,7 +1985,8 @@ button {
   color: var(--text);
   border-bottom: 1px solid var(--line);
 }
-.cm-panels-top, .cm-panels-bottom {
+.cm-panels-top,
+.cm-panels-bottom {
   padding: 4px 8px;
 }
 .cm-search {
@@ -2076,7 +2102,11 @@ button {
     linear-gradient(45deg, transparent 75%, rgba(128, 128, 128, 0.12) 75%),
     linear-gradient(-45deg, transparent 75%, rgba(128, 128, 128, 0.12) 75%);
   background-size: 20px 20px;
-  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
 }
 .image-content {
   margin: auto;
@@ -2210,7 +2240,9 @@ button {
   transition:
     left 0.08s ease-out,
     top 0.08s ease-out;
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--caret) 70%, transparent));
+  filter: drop-shadow(
+    0 0 3px color-mix(in srgb, var(--caret) 70%, transparent)
+  );
   border-left: 2.5px solid var(--caret) !important;
   border-radius: 2px;
 }
@@ -3536,35 +3568,4 @@ body.resizing #resizer-hp {
   input {
     touch-action: manipulation;
   }
-}
-
-/* Birth of Akkhara (1.1.2027): the alphabet appears, then က rises at its centre */
-[data-theme="birthofakkhara"] #editor-host:empty {
-  overflow: hidden;
-  background: radial-gradient(
-    120% 80% at 50% 110%,
-    rgba(231, 120, 60, 0.28),
-    rgba(120, 50, 140, 0.16) 45%,
-    transparent 70%
-  ), var(--panel);
-}
-[data-theme="birthofakkhara"] #editor-host:empty::before {
-  content: "";
-  inset: 20px 20px 96px;
-  background: url("./assets/birth-of-akkhara.svg") center / contain no-repeat;
-}
-[data-theme="birthofakkhara"] #editor-host:empty::after {
-  content: "အက္ခရာ မွေးဖွားရာနေ့ — ၁ ဇန်နဝါရီ ၂၀၂၇\A Open a file to start editing";
-  top: auto;
-  bottom: 18px;
-  padding: 0 12px;
-  white-space: pre-wrap;
-  line-height: 2;
-  color: var(--text-soft);
-}
-[data-theme="birthofakkhara"] .tab.active {
-  box-shadow: inset 0 2px 0 var(--accent);
-}
-[data-theme="birthofakkhara"] #status-bar {
-  border-top: 1px solid rgba(247, 201, 72, 0.45);
 }

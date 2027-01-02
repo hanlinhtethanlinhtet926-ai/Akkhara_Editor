@@ -17,7 +17,7 @@
         "dragDropEnabled": false,
         "width": 1200,
         "height": 720,
-        "maximized": true,
+        "maximized": false,
         "minWidth": 800,
         "minHeight": 560,
         "decorations": false,
@@ -38,6 +38,15 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["akk"],
+        "name": "Akkhara Source File",
+        "description": "Akkhara language source file",
+        "role": "Editor",
+        "mimeType": "text/plain"
+      }
     ]
   }
 }

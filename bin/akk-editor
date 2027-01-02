@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+EXE="$DIR/../src-tauri/target/release/akkhara_editor"
+[ -x "$EXE" ] || EXE="$DIR/../src-tauri/target/debug/akkhara_editor"
+if [ ! -x "$EXE" ]; then
+  echo "Akkhara Editor was not found. Build it first: npm run tauri build" >&2
+  exit 1
+fi
+exec "$EXE" "$@"

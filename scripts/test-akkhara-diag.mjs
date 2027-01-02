@@ -560,6 +560,21 @@ const fixtures = [
     text: 'name = "Hanlinhtet";\n(name == "Hanlinhtet") မဖြစ်နေရင်\n  "Owner" ကို ပြပါ။\nပြီး။',
     expected: [],
   },
+  {
+    name: "Myanmar value declaration var က val is valid",
+    text: "var1 က 10။",
+    expected: [],
+  },
+  {
+    name: "Myanmar assignment-as form and print example are valid",
+    text: "var1 က 10။\nvar1 အဖြစ် var2။\nvar2 ကို ပြပါ။",
+    expected: [],
+  },
+  {
+    name: "Myanmar constant declaration ပုံသေ var က val is valid",
+    text: "ပုံသေ var1 က 10။",
+    expected: [],
+  },
 ];
 
 let passed = 0;

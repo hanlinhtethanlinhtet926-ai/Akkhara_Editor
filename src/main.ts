@@ -1,4 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize } from "@tauri-apps/api/dpi";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   open as openDialog,
@@ -254,6 +255,20 @@ function iconForEntry(name: string, isDir: boolean): string {
   return fileIconUrl;
 }
 
+const APP_VERSION = "1.3.4";
+const WINDOW_LAYOUT_KEY = "windowLayout";
+type SavedWindowLayout = {
+  width?: number;
+  height?: number;
+  maximized?: boolean;
+  sidebarWidth?: number;
+  terminalHeight?: number;
+  openTabs?: string[];
+  activeTab?: string;
+};
+type LaunchTarget = { path: string; is_dir: boolean };
+let layoutReady = false;
+let layoutSaveTimer: number | null = null;
 let appWindow: ReturnType<typeof getCurrentWindow> | null = null;
 try {
   appWindow = getCurrentWindow();
@@ -363,9 +378,28 @@ document.querySelectorAll(".act-btn").forEach((btn) => {
   });
 });
 
+const sidebarActOrder = [
+  "explorer",
+  "search",
+  "git",
+  "debug",
+  "terminal",
+  "settings",
+];
+let sidebarCurrentAct = "";
 function renderSidebar(act: string) {
   const c = document.getElementById("sidebar-content");
   if (!c) return;
+  const changed = sidebarCurrentAct !== act;
+  const prevIdx = sidebarActOrder.indexOf(sidebarCurrentAct);
+  const nextIdx = sidebarActOrder.indexOf(act);
+  const dir =
+    changed && prevIdx >= 0 && nextIdx >= 0 && nextIdx !== prevIdx
+      ? nextIdx > prevIdx
+        ? "from-right"
+        : "from-left"
+      : "";
+  sidebarCurrentAct = act;
   c.innerHTML = "";
   if (act === "explorer") renderExplorer(c);
   else if (act === "search") renderSearch(c);
@@ -373,6 +407,12 @@ function renderSidebar(act: string) {
   else if (act === "debug") renderDebug(c);
   else if (act === "settings") renderSettings(c);
   else c.textContent = act;
+  if (changed) {
+    c.classList.remove("sidebar-panel-enter", "from-left", "from-right");
+    void c.offsetWidth;
+    c.classList.add("sidebar-panel-enter");
+    if (dir) c.classList.add(dir);
+  }
 }
 
 function refreshAppLanguageUI() {
@@ -527,6 +567,7 @@ window.addEventListener("mouseup", () => {
   document.body.style.userSelect = "";
   document.body.classList.remove("resizing");
   scheduleMinimapDraw();
+  scheduleWindowLayoutSave();
 });
 
 // Keep manually resized panels inside the window when the window is resized
@@ -537,7 +578,100 @@ window.addEventListener("resize", () => {
     applyTerminalHeight(parseFloat(bottomRow.style.height));
   if (problemsPanel && problemsPanel.style.width)
     applyProblemsWidth(parseFloat(problemsPanel.style.width));
+  scheduleWindowLayoutSave();
 });
+
+function loadWindowLayout(): SavedWindowLayout {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WINDOW_LAYOUT_KEY) || "{}");
+    return raw && typeof raw === "object" ? (raw as SavedWindowLayout) : {};
+  } catch {
+    return {};
+  }
+}
+
+function baseNameOfPath(p: string) {
+  return p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+}
+
+function parentDirOfPath(p: string) {
+  const norm = p.replace(/[\\/]+$/, "");
+  const idx = Math.max(norm.lastIndexOf("/"), norm.lastIndexOf("\\"));
+  if (idx < 0) return "";
+  if (idx === 0) return norm.slice(0, 1);
+  const parent = norm.slice(0, idx);
+  if (/^[A-Za-z]:$/.test(parent)) return parent + norm[idx];
+  return parent;
+}
+
+async function persistWindowLayout() {
+  if (!layoutReady) return;
+  const data = loadWindowLayout();
+  if (sidebar) {
+    const w = parseFloat(sidebar.style.width);
+    if (Number.isFinite(w) && w > 0) data.sidebarWidth = w;
+  }
+  if (bottomRow) {
+    const h = parseFloat(bottomRow.style.height);
+    if (Number.isFinite(h) && h > 0) data.terminalHeight = h;
+  }
+  data.openTabs = [...openFiles.keys()].filter((p) => !p.startsWith("untitled:"));
+  if (activePath && !activePath.startsWith("untitled:") && openFiles.has(activePath)) {
+    data.activeTab = activePath;
+  } else {
+    delete data.activeTab;
+  }
+  if (appWindow) {
+    try {
+      const maximized = await appWindow.isMaximized();
+      data.maximized = maximized;
+      if (!maximized) {
+        const size = await appWindow.innerSize();
+        const scale = await appWindow.scaleFactor();
+        data.width = Math.round(size.width / scale);
+        data.height = Math.round(size.height / scale);
+      }
+    } catch {}
+  }
+  try {
+    localStorage.setItem(WINDOW_LAYOUT_KEY, JSON.stringify(data));
+  } catch {}
+}
+
+function scheduleWindowLayoutSave() {
+  if (!layoutReady) return;
+  if (layoutSaveTimer !== null) window.clearTimeout(layoutSaveTimer);
+  layoutSaveTimer = window.setTimeout(() => {
+    layoutSaveTimer = null;
+    void persistWindowLayout();
+  }, 300);
+}
+
+async function restoreWindowLayout() {
+  const data = loadWindowLayout();
+  if (typeof data.sidebarWidth === "number")
+    applySidebarWidth(data.sidebarWidth);
+  if (typeof data.terminalHeight === "number")
+    applyTerminalHeight(data.terminalHeight);
+  if (!appWindow) return;
+  try {
+    if (
+      data.maximized === false &&
+      typeof data.width === "number" &&
+      typeof data.height === "number"
+    ) {
+      await appWindow.setSize(
+        new LogicalSize(
+          Math.max(800, Math.round(data.width)),
+          Math.max(560, Math.round(data.height)),
+        ),
+      );
+      await appWindow.center();
+    } else {
+      await appWindow.maximize();
+    }
+  } catch {}
+}
 
 // ---- State ----
 let rootPath: string | null = null;
@@ -627,6 +761,15 @@ function saveRecentFolders(paths: string[]) {
   try {
     localStorage.setItem(RECENT_FOLDERS_KEY, JSON.stringify(paths.slice(0, 10)));
   } catch {}
+  void syncTrayRecent();
+}
+
+async function syncTrayRecent() {
+  try {
+    await invoke("update_tray_recent", {
+      paths: loadRecentFolders().slice(0, 5),
+    });
+  } catch {}
 }
 
 function addRecentFolder(path: string) {
@@ -661,6 +804,7 @@ interface OpenFile {
 }
 const openFiles = new Map<string, OpenFile>();
 let draggingTabPath: string | null = null;
+let renderedTabPaths = new Set<string>();
 let activePath: string | null = null;
 const selectedPaths = new Set<string>();
 let selectionAnchorPath: string | null = null;
@@ -1167,7 +1311,7 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
     item.textContent = "";
     const chev = document.createElement("span");
     chev.className = "tree-chevron";
-    chev.textContent = e.isDirectory ? (isExpanded ? "▾" : "▸") : "";
+    chev.textContent = e.isDirectory ? "▸" : "";
     item.appendChild(chev);
     const iconVal = iconForEntry(e.name, !!e.isDirectory);
     // Image icons use currentColor inside an SVG <img>, so they show black.
@@ -1252,11 +1396,11 @@ async function renderTree(container: HTMLElement, dir: string, depth = 0) {
           expandedDirs.add(full);
           item.dataset.expanded = "1";
           item.classList.add("expanded");
-          chev.textContent = "▾";
+          chev.textContent = "▸";
           if (child && child.classList.contains("tree-children"))
             child.remove();
           const ch = document.createElement("div");
-          ch.className = "tree-children";
+          ch.className = "tree-children tree-children-enter";
           item.after(ch);
           await renderTree(ch, full, depth + 1);
           if (explorerFilter) {
@@ -1505,10 +1649,35 @@ function reorderOpenFiles(from: string, to: string) {
 function renderTabs() {
   const host = document.getElementById("editor-tabs");
   if (!host) return;
+  const existing = new Map<string, HTMLElement>();
+  host.querySelectorAll<HTMLElement>(".tab[data-path]").forEach((el) => {
+    if (el.dataset.path) existing.set(el.dataset.path, el);
+  });
+  const nextPaths = new Set(openFiles.keys());
+  for (const p of renderedTabPaths) {
+    if (nextPaths.has(p)) continue;
+    const el = existing.get(p);
+    if (!el) continue;
+    const rect = el.getBoundingClientRect();
+    const ghost = el.cloneNode(true) as HTMLElement;
+    ghost.classList.remove("active", "dragging", "drag-over-tab", "tab-enter");
+    ghost.classList.add("tab-ghost");
+    ghost.removeAttribute("data-path");
+    ghost.style.left = rect.left + "px";
+    ghost.style.top = rect.top + "px";
+    ghost.style.width = rect.width + "px";
+    ghost.style.height = rect.height + "px";
+    document.body.appendChild(ghost);
+    window.setTimeout(() => ghost.remove(), 180);
+  }
   host.innerHTML = "";
   for (const [p, f] of openFiles) {
     const tab = document.createElement("div");
-    tab.className = "tab" + (p === activePath ? " active" : "");
+    tab.className =
+      "tab" +
+      (p === activePath ? " active" : "") +
+      (!renderedTabPaths.has(p) ? " tab-enter" : "");
+    tab.dataset.path = p;
     tab.innerHTML = `${f.name}${f.dirty ? '<span class="unsaved">●</span>' : ""}<span style="margin-left:8px;cursor:pointer" data-close>✕</span>`;
     tab.addEventListener("click", (e) => {
       if ((e.target as HTMLElement).dataset.close !== undefined) {
@@ -1561,6 +1730,8 @@ function renderTabs() {
     });
     host.appendChild(tab);
   }
+  renderedTabPaths = nextPaths;
+  scheduleWindowLayoutSave();
 }
 
 type UnsavedAction = "save" | "discard" | "cancel";
@@ -1675,7 +1846,7 @@ async function closeFile(path: string) {
   renderEditor();
 }
 
-async function saveFile(p: string): Promise<boolean> {
+async function saveFile(p: string, silent = false): Promise<boolean> {
   if (p.startsWith("untitled:")) {
     return await saveUntitledFile(p);
   }
@@ -1700,6 +1871,7 @@ async function saveFile(p: string): Promise<boolean> {
     f.dirty = false;
     renderTabs();
     scheduleGitRefresh();
+    if (!silent) showToast(tr("Saved") + " " + f.name);
     return true;
   } catch (e) {
     appAlert("Save failed: " + e);
@@ -1742,25 +1914,52 @@ async function closeAllFiles() {
 }
 
 let allowWindowClose = false;
+let trayAvailable = false;
 if (appWindow) {
   void appWindow
     .onCloseRequested(async (event) => {
       if (allowWindowClose) return;
-      if (![...openFiles.values()].some((f) => f.dirty)) return;
       event.preventDefault();
-      const ok = await confirmCloseDirtyFiles();
-      if (!ok) return;
-      allowWindowClose = true;
-      try {
-        await appWindow?.destroy();
-      } catch {}
+      if ([...openFiles.values()].some((f) => f.dirty)) {
+        const ok = await confirmCloseDirtyFiles();
+        if (!ok) return;
+      }
+      await persistWindowLayout();
+      if (trayAvailable) {
+        try {
+          await appWindow?.hide();
+        } catch {}
+      } else {
+        allowWindowClose = true;
+        try {
+          await appWindow?.destroy();
+        } catch {}
+      }
     })
     .catch(() => {});
+}
+
+async function requestQuitFromTray() {
+  if ([...openFiles.values()].some((f) => f.dirty)) {
+    const ok = await confirmCloseDirtyFiles();
+    if (!ok) return;
+  }
+  await persistWindowLayout();
+  allowWindowClose = true;
+  try {
+    await invoke("quit_app");
+  } catch {
+    try {
+      await appWindow?.destroy();
+    } catch {}
+  }
 }
 
 const keywordList = [
   "ကို",
   "က",
+  "အဖြစ်",
+  "ပုံသေ",
   "လုပ်ငန်း",
   "နည်းလမ်း",
   "ပြီး",
@@ -1815,7 +2014,9 @@ function collectNames(doc: string) {
     cls: string[] = [];
   for (const line of doc.split("\n")) {
     const t = line.trim();
-    let m = t.match(/^(\S+)\s+(ကို|သည်)(?=\s|$)/);
+    let m = t.match(/^(\S+)\s+(ကို|သည်|က|အဖြစ်)(?=\s|$)/);
+    if (m) vars.push(m[1].normalize("NFC"));
+    m = t.match(/^ပုံသေ\s+(\S+)\s+က(?=\s|$)/);
     if (m) vars.push(m[1].normalize("NFC"));
     m = t.match(/^လုပ်ငန်း\s+(\S+)/);
     if (m) fns.push(m[1].normalize("NFC"));
@@ -3132,6 +3333,83 @@ const indentGuidePlugin = ViewPlugin.fromClass(
   { decorations: (v: any) => v.decorations },
 );
 
+const linkPattern = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+
+function stripLinkTail(url: string): string {
+  return url.replace(/[.,;:!?\])}]+$/, "");
+}
+
+function linkAtPos(doc: any, pos: number): string | null {
+  const line = doc.lineAt(pos);
+  const text = line.text;
+  linkPattern.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = linkPattern.exec(text))) {
+    const url = stripLinkTail(m[0]);
+    const from = line.from + m.index;
+    if (url && pos >= from && pos <= from + url.length) return url;
+  }
+  return null;
+}
+
+const linkHighlightPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: any;
+    constructor(view: EditorView) {
+      this.decorations = this.build(view);
+    }
+    update(update: any) {
+      if (update.docChanged || update.viewportChanged)
+        this.decorations = this.build(update.view);
+    }
+    build(view: EditorView) {
+      const builder = new RangeSetBuilder<Decoration>();
+      const doc = view.state.doc;
+      const seen = new Set<number>();
+      for (const { from, to } of view.visibleRanges) {
+        let pos = from;
+        while (pos <= to) {
+          const line = doc.lineAt(pos);
+          if (!seen.has(line.number)) {
+            seen.add(line.number);
+            const text = line.text;
+            linkPattern.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            while ((m = linkPattern.exec(text))) {
+              const url = stripLinkTail(m[0]);
+              if (!url) continue;
+              const start = line.from + m.index;
+              builder.add(
+                start,
+                start + url.length,
+                Decoration.mark({ class: "cm-link" }),
+              );
+            }
+          }
+          pos = line.to + 1;
+        }
+      }
+      return builder.finish();
+    }
+  },
+  { decorations: (v: any) => v.decorations },
+);
+
+const linkClickHandler = EditorView.domEventHandlers({
+  mousedown(event: MouseEvent, view: EditorView) {
+    if (!event.ctrlKey && !event.metaKey) return false;
+    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    if (pos == null) return false;
+    const link = linkAtPos(view.state.doc, pos);
+    if (!link) return false;
+    event.preventDefault();
+    void openPath(link.startsWith("www.") ? "https://" + link : link).catch(
+      () => {},
+    );
+    return true;
+  },
+});
+
 const editorTheme = EditorView.theme({
   "&": { color: "var(--text)", backgroundColor: "var(--panel)" },
   ".cm-gutters": {
@@ -3381,6 +3659,8 @@ async function renderEditor() {
     editorTheme,
     langExt,
     hlExt,
+    linkHighlightPlugin,
+    linkClickHandler,
     imeAccept,
     autocompletion({ override: [akkharaCompletion] }),
     search(),
@@ -3650,6 +3930,8 @@ function secondaryExtensions(filePath: string): any[] {
   const exts: any[] = [
     editorTheme,
     ...languageExtsFor(filePath, f?.name),
+    linkHighlightPlugin,
+    linkClickHandler,
     imeAccept,
     autocompletion({ override: [akkharaCompletion] }),
     search(),
@@ -4092,6 +4374,7 @@ async function saveActive(): Promise<boolean> {
     if (editorSettings.akkCheckOnSave && /\.akk$/i.test(target)) {
       void runSaveCheck(target);
     }
+    showToast(tr("Saved") + " " + f.name);
     return true;
   } catch (e) {
     appAlert("Save failed: " + e);
@@ -4177,13 +4460,34 @@ document.querySelectorAll(".menu-btn").forEach((b) => {
 // Terminal show/hide
 let terminalVisible = true;
 let terminalRunning = false;
+let terminalHideTimer: number | null = null;
 async function setTerminalVisible(v: boolean) {
   if (v && activeTerminal && !activeTerminal.running) {
     await restartTerminalSession(activeTerminal, rootPath || undefined);
   }
   terminalVisible = v;
   const bottomRow = document.getElementById("bottom-row");
-  if (bottomRow) bottomRow.style.display = v ? "" : "none";
+  if (terminalHideTimer !== null) {
+    window.clearTimeout(terminalHideTimer);
+    terminalHideTimer = null;
+  }
+  if (bottomRow) {
+    bottomRow.classList.remove("term-anim-in", "term-anim-out");
+    if (v) {
+      bottomRow.style.display = "";
+      void bottomRow.offsetWidth;
+      if (uiAnimationsEnabled()) bottomRow.classList.add("term-anim-in");
+    } else if (uiAnimationsEnabled()) {
+      bottomRow.classList.add("term-anim-out");
+      terminalHideTimer = window.setTimeout(() => {
+        if (!terminalVisible) bottomRow.style.display = "none";
+        bottomRow.classList.remove("term-anim-out");
+        terminalHideTimer = null;
+      }, 150);
+    } else {
+      bottomRow.style.display = "none";
+    }
+  }
   const t = document.getElementById("term-toggle");
   if (t) t.textContent = tr(v ? "hide" : "show");
   if (v) termInput?.focus();
@@ -4660,6 +4964,7 @@ async function saveUntitledFile(p: string): Promise<boolean> {
     if (activePath === p) activePath = dest;
     renderTabs();
     renderEditor();
+    showToast(tr("Saved") + " " + name);
     return true;
   } catch (e) {
     appAlert("Save failed: " + e);
@@ -5051,7 +5356,7 @@ function showHelpMenu(ev: MouseEvent) {
     {
       label: "Check for Updates",
       fn: () => {
-        appAlert("You are up to date");
+        void checkForUpdates(true);
       },
     },
     {
@@ -5497,7 +5802,9 @@ async function copySelectedPaths() {
     mode: "copy",
     paths: topLevelPaths([...selectedPaths]),
   };
+  const count = explorerClipboard.paths.length;
   await refreshExplorer();
+  showToast(tr("Copied") + " " + itemCountLabel(count));
 }
 
 async function cutSelectedPaths() {
@@ -5506,7 +5813,9 @@ async function cutSelectedPaths() {
     mode: "cut",
     paths: topLevelPaths([...selectedPaths]),
   };
+  const count = explorerClipboard.paths.length;
   await refreshExplorer();
+  showToast(tr("Cut") + " " + itemCountLabel(count));
 }
 
 async function pasteExplorerClipboard(destFolder?: string) {
@@ -5520,9 +5829,11 @@ async function pasteExplorerClipboard(destFolder?: string) {
       explorerClipboard = null;
       selectedPaths.clear();
       selectionAnchorPath = null;
+      showToast(tr("Moved") + " " + itemCountLabel(moved));
     }
   } else {
-    await copyPaths(clip.paths, dest);
+    const copied = await copyPaths(clip.paths, dest);
+    if (copied > 0) showToast(tr("Copied") + " " + itemCountLabel(copied));
   }
   await refreshExplorer();
   renderTabs();
@@ -5606,7 +5917,10 @@ async function dropPathsIntoFolder(dest: string, plainText?: string | null) {
     .querySelectorAll(".tree-item.drag-over")
     .forEach((el) => el.classList.remove("drag-over"));
   document.getElementById("file-tree")?.classList.remove("drop-root");
-  if (paths.length) await movePaths(paths, dest);
+  if (paths.length) {
+    const moved = await movePaths(paths, dest);
+    if (moved > 0) showToast(tr("Moved") + " " + itemCountLabel(moved));
+  }
   selectedPaths.clear();
   await refreshExplorer();
   renderTabs();
@@ -5729,6 +6043,27 @@ sidebar?.addEventListener(
 );
 
 // Styled alert box for the app. It uses a themed modal, not window.alert.
+function itemCountLabel(count: number): string {
+  return count === 1 ? tr("1 item") : count + " " + tr("items");
+}
+
+function showToast(message: string, durationMs = 2200) {
+  let host = document.getElementById("toast-container");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "toast-container";
+    document.body.appendChild(host);
+  }
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  toast.textContent = tr(message);
+  host.appendChild(toast);
+  window.setTimeout(() => {
+    toast.classList.add("toast-leave");
+    window.setTimeout(() => toast.remove(), 220);
+  }, durationMs);
+}
+
 function appAlert(message: string, title = "Alert"): void {
   showAppAlert(message, title);
 }
@@ -7414,6 +7749,7 @@ function renderSettings(c: HTMLElement) {
   makeNumber("Tab size", "tabSize", 1, 8);
   makeCheckbox("Word wrap", "wordWrap");
   makeCheckbox("Line numbers", "lineNumbers");
+  makeCheckbox("UI animations", "uiAnimations", () => applyEditorDesign());
   makeCheckbox("Auto save", "autoSave", () => {
     if (editorSettings.autoSave) {
       for (const f of openFiles.values()) if (f.dirty) scheduleAutoSave(f.path);
@@ -8022,6 +8358,7 @@ interface EditorSettings {
   lineNumbers: boolean;
   autoSave: boolean;
   autoSaveDelay: number;
+  uiAnimations: boolean;
   autoCloseBrackets: boolean;
   codeSuggestions: boolean;
   customSuggestions: string;
@@ -8049,6 +8386,7 @@ const defaultEditorSettings: EditorSettings = {
   lineNumbers: true,
   autoSave: false,
   autoSaveDelay: 1000,
+  uiAnimations: true,
   autoCloseBrackets: true,
   codeSuggestions: true,
   customSuggestions: "",
@@ -8103,12 +8441,13 @@ function scheduleAutoSave(path: string) {
     if (!editorSettings.autoSave) return;
     const f = openFiles.get(path);
     if (!f || !f.dirty || path.startsWith("untitled:")) return;
-    void saveFile(path);
+    void saveFile(path, true);
   }, delay);
   autoSaveTimers.set(path, timer);
 }
 function applyEditorDesign() {
   const root = document.documentElement;
+  root.classList.toggle("no-ui-animations", !editorSettings.uiAnimations);
   try {
     if (editorSettings.caretColor)
       root.style.setProperty("--caret", editorSettings.caretColor);
@@ -8119,6 +8458,12 @@ function applyEditorDesign() {
   } catch {}
 }
 applyEditorDesign();
+function uiAnimationsEnabled(): boolean {
+  return (
+    editorSettings.uiAnimations &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 interface TermSettings {
   cursorBlink: boolean;
   bell: boolean;
@@ -10204,8 +10549,140 @@ async function initTerminal() {
   }
 }
 
+async function restoreSavedTabs() {
+  const data = loadWindowLayout();
+  if (!Array.isArray(data.openTabs)) return;
+  for (const p of data.openTabs) {
+    if (typeof p !== "string" || !p || p.startsWith("untitled:")) continue;
+    let ok = false;
+    try {
+      ok = await exists(p);
+    } catch {}
+    if (!ok) continue;
+    await openFile(p, baseNameOfPath(p));
+  }
+  if (typeof data.activeTab === "string" && openFiles.has(data.activeTab)) {
+    activateTab(data.activeTab);
+  }
+}
+
+async function openLaunchTargets(targets: LaunchTarget[]) {
+  if (!targets.length) return;
+  let lastDir: string | null = null;
+  for (const target of targets) {
+    if (!target || typeof target.path !== "string") continue;
+    if (target.is_dir) {
+      try {
+        await openFolderPath(target.path);
+        lastDir = target.path;
+      } catch (e) {
+        appAlert("Cannot open folder: " + e);
+      }
+    } else {
+      const dir = parentDirOfPath(target.path);
+      if (dir && (!lastDir || !sameFile(lastDir, dir))) {
+        try {
+          await openFolderPath(dir);
+          lastDir = dir;
+        } catch (e) {
+          console.warn("open folder failed:", e);
+        }
+      }
+      await openFile(target.path, baseNameOfPath(target.path));
+    }
+  }
+  try {
+    await appWindow?.show();
+    await appWindow?.setFocus();
+  } catch {}
+}
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+let updateCheckRunning = false;
+async function checkForUpdates(manual = false) {
+  if (updateCheckRunning) return;
+  updateCheckRunning = true;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(
+      "https://api.github.com/repos/hanlinhtethanlinhtet926-ai/Akkhara_Editor/releases/latest",
+      {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: controller.signal,
+      },
+    );
+    if (!res.ok) {
+      if (manual) showToast(tr("You are up to date"));
+      return;
+    }
+    const data: any = await res.json();
+    const latest = String(data?.tag_name || data?.name || "")
+      .trim()
+      .replace(/^v/i, "");
+    if (!latest) {
+      if (manual) showToast(tr("You are up to date"));
+      return;
+    }
+    if (compareVersions(latest, APP_VERSION) > 0) {
+      showToast(tr("Update available:") + " " + latest, 5000);
+    } else if (manual) {
+      showToast(tr("You are up to date"));
+    }
+  } catch {
+    if (manual) showToast(tr("Could not check for updates"));
+  } finally {
+    window.clearTimeout(timer);
+    updateCheckRunning = false;
+  }
+}
+
+async function initSystemFeatures() {
+  try {
+    trayAvailable = await invoke<boolean>("has_tray");
+  } catch {
+    trayAvailable = false;
+  }
+  void listen("tray-new-file", () => {
+    void newUntitledFile();
+  });
+  void listen("tray-open-folder", () => {
+    void openFolder();
+  });
+  void listen<string>("tray-open-recent", (e) => {
+    if (typeof e.payload === "string" && e.payload)
+      void openRecentFolder(e.payload);
+  });
+  void listen("tray-quit", () => {
+    void requestQuitFromTray();
+  });
+  void listen<LaunchTarget[]>("cli-open", (e) => {
+    void openLaunchTargets(Array.isArray(e.payload) ? e.payload : []);
+  });
+  try {
+    const targets = await invoke<LaunchTarget[]>("get_launch_targets");
+    if (Array.isArray(targets) && targets.length) {
+      await openLaunchTargets(targets);
+    }
+  } catch {}
+  void syncTrayRecent();
+}
+
 // Initial
 (async () => {
+  try {
+    await restoreWindowLayout();
+  } catch {}
   try {
     await restoreSavedFolder();
   } catch {}
@@ -10213,4 +10690,11 @@ async function initTerminal() {
   renderProblemsPanel();
   await initTerminal();
   refreshAppLanguageUI();
+  try {
+    await restoreSavedTabs();
+  } catch {}
+  layoutReady = true;
+  void persistWindowLayout();
+  await initSystemFeatures();
+  void checkForUpdates(false);
 })();

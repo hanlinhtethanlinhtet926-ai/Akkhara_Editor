@@ -737,6 +737,16 @@ function checkUndefinedVariables(
     }
     // English declarations: "let x" / "const x" / "var x" / "fn f(...)"
     const first = lineTokens[0];
+    // Myanmar value declaration: "<var> က <val>။".
+    if (
+      first &&
+      first.type === "identifier" &&
+      lineTokens[1]?.text === "က" &&
+      lineTokens[2] &&
+      lineTokens[2].type !== "terminator"
+    ) {
+      declared.add(first.text);
+    }
     // Myanmar assignment call form: "value အတွက် 10, 20 ကို add။"
     if (
       first &&

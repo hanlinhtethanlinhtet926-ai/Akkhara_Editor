@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "default capabilities",
-      "windows": ["*"],
+  "windows": ["*"],
   "permissions": [
     {
       "identifier": "fs:scope",
@@ -27,15 +27,15 @@
     "fs:allow-mkdir",
     "fs:allow-remove",
     "fs:allow-rename",
+    "fs:allow-write-file",
+    "fs:allow-exists",
     "fs:allow-watch",
     "fs:allow-unwatch",
     "shell:default",
     "shell:allow-open",
     {
       "identifier": "shell:allow-execute",
-      "allow": [
-        { "name": "git", "cmd": "git", "args": true }
-      ]
+      "allow": [{ "name": "git", "cmd": "git", "args": true }]
     },
     "process:default",
     "store:default"

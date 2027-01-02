@@ -3684,6 +3684,7 @@ async function renderEditor() {
         scheduleMinimapDraw();
       }
       if (u.docChanged) {
+        dropStaleProblems(primaryPath);
         renderProblemsPanel();
         if (debugPanelEl && debugPanelEl.isConnected) scheduleDebugRefresh();
         const of = openFiles.get(primaryPath);
@@ -3947,6 +3948,7 @@ function secondaryExtensions(filePath: string): any[] {
     ]),
     EditorView.updateListener.of((u) => {
       if (!u.docChanged) return;
+      dropStaleProblems(filePath);
       const of = openFiles.get(filePath);
       if (!of) return;
       const cur = u.state.doc.toString();
@@ -7279,6 +7281,20 @@ function jumpToLine(lineNumber: number) {
     editorView.focus();
     updateStatusBar();
   } catch {}
+}
+
+// Compiler results describe the text that was compiled. After an edit their
+// line numbers and variable names can be wrong, so drop them for that file.
+function dropStaleProblems(file: string) {
+  let removed = false;
+  for (let i = problems.length - 1; i >= 0; i--) {
+    const pf = problems[i].file;
+    if (pf ? sameFile(pf, file) : file === activePath) {
+      problems.splice(i, 1);
+      removed = true;
+    }
+  }
+  if (removed) renderProblemsPanel();
 }
 
 function clearProblems() {

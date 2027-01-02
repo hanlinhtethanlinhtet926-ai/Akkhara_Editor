@@ -7160,6 +7160,20 @@ function renderDebug(c: HTMLElement) {
   }
 }
 
+// The compiler can report W001 for a name the source never contains (for
+// example a temporary it created itself). Such a warning is not the user's.
+function isPhantomUnused(code: string, text: string, file?: string) {
+  if (code !== "W001") return false;
+  const name = text.match(/"([^"]+)"/)?.[1];
+  if (!name) return false;
+  const key = [...openFiles.keys()].find((k) => sameFile(k, file || ""));
+  const source = key ? openFiles.get(key)?.content : undefined;
+  if (source == null) return false; // file not open: cannot tell, so keep it
+  const word = "[\\p{L}\\p{N}\\p{M}_]";
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return !new RegExp(`(?<!${word})${escaped}(?!${word})`, "u").test(source);
+}
+
 function collectProblems(chunk: string, file?: string) {
   problemBuffer += chunk;
   const parts = problemBuffer.split(/\r?\n/);
@@ -7215,6 +7229,7 @@ function collectProblems(chunk: string, file?: string) {
         ? resolveCompilerPath(m[1], file)
         : reportFile || file;
       if (
+        !isPhantomUnused(code, line, problemFile) &&
         !problems.some(
           (p) =>
             p.code === code &&

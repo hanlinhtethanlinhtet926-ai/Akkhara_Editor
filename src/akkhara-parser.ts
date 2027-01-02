@@ -24,6 +24,7 @@ const BLOCK_PREFIXES = new Set([
   "ပုံသေ",
   "လုပ်ငန်း",
   "နည်းလမ်း",
+  "နည်း",
   "ဖြစ်ရင်",
   "မဖြစ်ရင်",
   "မဟုတ်လျှင်",
@@ -622,7 +623,7 @@ function checkLineContext(
         const next = lineTokens[bodyStart];
         if (
           next.type !== "identifier" ||
-          (next.text !== "ပြီး" && next.text !== "လုပ်ငန်း" && next.text !== "နည်းလမ်း")
+          (next.text !== "ပြီး" && next.text !== "လုပ်ငန်း" && next.text !== "နည်းလမ်း" && next.text !== "နည်း")
         ) {
           // Not a method or the class end: the class body holds a statement.
           out.push(problem("E027", line, first.from, first.to));
@@ -693,7 +694,7 @@ const NOT_A_VARIABLE = new Set<string>([
 const MYANMAR_KEYWORDS = new Set<string>([
   "ကို", "သည်", "၏", "ဖြစ်", "ဖြစ်ရင်", "ဖြစ်လျှင်", "ဖြစ်နေစဉ်", "ဖြစ်နေရင်",
   "မဖြစ်ရင်", "မဖြစ်နေရင်", "မဟုတ်လျှင်", "နောက်ဆုံးတွင်", "ပြီး", "အကယ်၍",
-  "အခြေအနေ", "အလုပ်", "ပုံသေ", "လုပ်ငန်း", "နည်းလမ်း", "စမ်းရန်", "ဖမ်းပါ", "အသစ်",
+  "အခြေအနေ", "အလုပ်", "ပုံသေ", "လုပ်ငန်း", "နည်းလမ်း", "နည်း", "စမ်းရန်", "ဖမ်းပါ", "အသစ်",
   "အတွက်", "ဖြင့်", "လုပ်ပါ", "လုပ်ရန်", "အဖြစ်", "သုံးပါ", "ဖော်ပြပါ", "ပြပါ",
   "မေးပါ", "ပြောင်းပါ", "ရွေးရန်", "ဖြစ်၏", "ဖြစ်သည်", "ဖြစ်ပါ", "က",
 ]);
@@ -805,7 +806,7 @@ function checkUndefinedVariables(
       if (name && name.type === "identifier") declared.add(name.text);
     }
     // Myanmar class methods: "လုပ်ငန်း new(a, b) သည်"
-    if (first && (first.text === "လုပ်ငန်း" || first.text === "နည်းလမ်း")) {
+    if (first && (first.text === "လုပ်ငန်း" || first.text === "နည်းလမ်း" || first.text === "နည်း")) {
       const name = lineTokens[1];
       if (name && name.type === "identifier") declared.add(name.text);
       const open = lineTokens.findIndex((t) => t.text === "(");
@@ -931,7 +932,7 @@ function checkClassConstructors(
         else closed = true;
         continue;
       }
-      if (f.text === "လုပ်ငန်း" || f.text === "နည်းလမ်း") {
+      if (f.text === "လုပ်ငန်း" || f.text === "နည်းလမ်း" || f.text === "နည်း") {
         if (t[1]?.text === "new") hasConstructor = true;
         const last = t[t.length - 1];
         if (last.type !== "terminator") nested++;

@@ -7187,7 +7187,7 @@ function collectProblems(chunk: string, file?: string) {
     const line = stripped.trim();
     // A new compile, including one typed by hand in the terminal, replaces
     // every earlier result: "Compiling app 0.1.0 (C:\\path)".
-    if (/^Compiling\s+\S+\s+\S+\s+\(.+\)$/.test(line)) {
+    if (/^(?:Compiling|Running)\s+\S+\s+\S+\s+\(.+\)$/.test(line)) {
       problems.length = 0;
       pendingProblem = null;
       frameSourceStart = -1;

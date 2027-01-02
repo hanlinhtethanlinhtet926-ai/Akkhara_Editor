@@ -28,7 +28,7 @@ import {
   highlightWhitespace,
 } from "@codemirror/view";
 import {
-  EditorState,
+  EditorState, Prec,
   EditorSelection,
   RangeSetBuilder,
 } from "@codemirror/state";
@@ -65,6 +65,7 @@ import { ocamlLanguage, ocamlHighlighting } from "./ocaml-lang";
 import { THEMES, applyTheme } from "./themes";
 import {
   indentWithTab,
+  indentMore,
   insertNewlineAndIndent,
   undo,
   redo,
@@ -1497,6 +1498,19 @@ function collectNames(doc: string) {
   return { vars, fns, cls };
 }
 
+// Myanmar keyboards often keep a syllable "composing" (underlined). Editing the
+// line at that moment makes the keyboard insert the syllable a second time, so
+// end the composition first and run the Tab/Enter action afterwards.
+function imeSafe(run: (view: EditorView) => boolean) {
+  return (view: EditorView) => {
+    if (!view.composing && !view.compositionStarted) return run(view);
+    view.contentDOM.blur();
+    view.focus();
+    setTimeout(() => run(view), 120);
+    return true;
+  };
+}
+
 function akkharaCompletion(context: any) {
   const word = context.matchBefore(/[\p{L}\p{N}\p{M}_(]+/u);
   if (!word || word.from === word.to) return null;
@@ -2897,6 +2911,12 @@ async function renderEditor() {
     editorTheme,
     langExt,
     hlExt,
+    Prec.highest(
+      keymap.of([
+        { key: "Tab", run: imeSafe((v) => acceptCompletion(v) || indentMore(v)) },
+        { key: "Enter", run: imeSafe((v: any) => acceptCompletion(v) || smartEnter(v)) },
+      ]),
+    ),
     autocompletion({ override: [akkharaCompletion] }),
     search(),
     history(),
@@ -2906,8 +2926,6 @@ async function renderEditor() {
       ...closeBracketsKeymap,
       ...searchKeymap,
       ...foldKeymap,
-      { key: "Tab", run: acceptCompletion },
-      { key: "Enter", run: (view: any) => acceptCompletion(view) || smartEnter(view) },
       indentWithTab,
     ]),
     EditorView.updateListener.of((u) => {
@@ -3161,6 +3179,11 @@ function secondaryExtensions(filePath: string): any[] {
   const exts: any[] = [
     editorTheme,
     ...languageExtsFor(filePath, f?.name),
+    Prec.highest(
+      keymap.of([
+        { key: "Tab", run: imeSafe((v) => acceptCompletion(v) || indentMore(v)) },
+      ]),
+    ),
     autocompletion({ override: [akkharaCompletion] }),
     search(),
     history(),
@@ -3170,7 +3193,6 @@ function secondaryExtensions(filePath: string): any[] {
       ...closeBracketsKeymap,
       ...searchKeymap,
       ...foldKeymap,
-      { key: "Tab", run: acceptCompletion },
       indentWithTab,
     ]),
     EditorView.updateListener.of((u) => {
